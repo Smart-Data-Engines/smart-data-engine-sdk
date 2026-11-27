@@ -326,6 +326,16 @@ _SETTING_REFUSED = re.compile(
 )
 
 
+def _refused_for_itself(error: BaseException) -> bool:
+    """Whether the server refused a statement of a read for itself: a code of its own, other than
+    a statement cancelled (394). A transport that failed carries none, and a usage gate's refusal
+    is the library's."""
+    if isinstance(error, (ResourceBusy, ResourceClosed)):
+        return False
+    code = _server_code(error)
+    return code is not None and code != 394
+
+
 def _server_code(error: BaseException) -> int | None:
     """The ClickHouse error code in a driver's failure, if the server sent one. A number, so it
     can be said where the server's text cannot: 516 is a wrong password, 396 a limit on a result
@@ -488,7 +498,6 @@ class ClickHouseEngine:
     """A thin adapter over clickhouse-connect. Executes decisions, makes none."""
 
     dialect = "clickhouse"
-    _READS_ITS_CATALOGUE = True  # this class's own `catalogue` (sde.generation._catalogue_reader)
 
     def __init__(self, dsn: str) -> None:
         self._connection = parse_dsn(dsn)
@@ -732,9 +741,12 @@ class ClickHouseEngine:
         by table sent five a table. A value the check holds for one call and this adapter never
         keeps: any other read here asks the engine again.
 
-        None when the read fails - a login whose profile limits the rows of an answer, a table
-        whose definition ``formatQuery`` cannot parse - and the check then reads table by table, so
-        the failure meets it where it met it. The usage gate's refusals are raised."""
+        Three statements, and a fourth once a layout declares an index (``skipping_indices``).
+        None when the server refuses a statement of the read for itself - a login whose profile
+        limits the rows of an answer, a table whose definition ``formatQuery`` cannot parse: the
+        check then reads table by table, and the refusal meets it where it met it. A transport that
+        fails, or a statement cancelled (code 394), raises as the first statement of the check by
+        table raised it."""
         names = sorted(set(tables))
         try:
             database = self._cx.query(
@@ -751,10 +763,10 @@ class ClickHouseEngine:
                 "WHERE database = currentDatabase() AND has({names:Array(String)}, table)",
                 parameters={"names": names},
             ).result_rows
-        except (ResourceBusy, ResourceClosed):
+        except Exception as exc:
+            if _refused_for_itself(exc):
+                return None
             raise
-        except Exception:
-            return None
         by_table: dict[str, list[tuple[str, str, str, str]]] = {}
         for table, name, kind, default_kind, default_expression in columns:
             by_table.setdefault(str(table), []).append(
@@ -767,6 +779,11 @@ class ClickHouseEngine:
             tables={str(row[0]): tuple(row[1:]) for row in described},
             columns=by_table,
         )
+
+    # The read of the catalogue this class declares, for the methods it declares it for
+    # (sde.generation._catalogue_reader): a subclass does not inherit it, and a method patched on
+    # the class is not one of these.
+    _READS_ITS_CATALOGUE = (catalogue, validate_schema, write_fence)
 
     def _physical_findings(
         self,
@@ -806,10 +823,13 @@ class ClickHouseEngine:
         # fail to start after an upgrade, for a check about performance.
         if indexed:
             try:
-                if catalogue is not None and catalogue.names >= set(indexed):
-                    index_rows: Sequence[Any] = [
-                        row for row in catalogue.skipping_indices() if row[0] in indexed
-                    ]
+                read = (
+                    catalogue.skipping_indices()
+                    if catalogue is not None and catalogue.names >= set(indexed)
+                    else None
+                )
+                if read is not None:
+                    index_rows: Sequence[Any] = [row for row in read if row[0] in indexed]
                 else:
                     index_rows = self._cx.query(
                         "SELECT table, name, type_full, expr, granularity "
@@ -1738,11 +1758,14 @@ class ClickHouseCatalogue:
     """``system.data_skipping_indices`` of every table of the read, once a layout that declares
     an index asks (`skipping_indices`): its rows, or what reading them raised."""
 
-    def skipping_indices(self) -> Sequence[tuple[Any, ...]]:
+    def skipping_indices(self) -> Sequence[tuple[Any, ...]] | None:
         """The data-skipping indexes of every table of this read, read the first time a layout
-        that declares one asks: once a read, where a check by table read them once a layout. What
-        the statement raised - code 497 for a login without the grant - is raised to each layout
-        that asks, as each statement of a check by table raised it."""
+        that declares one asks: once a read, where a check by table read them once a layout.
+
+        Code 497, a login without the grant, is raised to each layout that asks, as each statement
+        of a check by table raised it. None when the server refuses the statement for itself
+        otherwise - a limit on its answer: each layout then reads its own, as before. A transport
+        that fails, or the statement cancelled, raises."""
         if not self.indices:
             try:
                 self.indices["rows"] = self.engine._cx.query(
@@ -1752,9 +1775,16 @@ class ClickHouseCatalogue:
                     parameters={"names": sorted(self.names)},
                 ).result_rows
             except Exception as exc:
-                self.indices["error"] = exc
+                if _server_code(exc) == 497:
+                    self.indices["error"] = exc
+                elif _refused_for_itself(exc):
+                    self.indices["by layout"] = True
+                else:
+                    raise
         if "error" in self.indices:
             raise self.indices["error"]
+        if "by layout" in self.indices:
+            return None
         rows: Sequence[tuple[Any, ...]] = self.indices["rows"]
         return rows
 

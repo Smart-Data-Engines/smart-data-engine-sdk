@@ -152,9 +152,11 @@ struct CatalogueRows {
   /// `name, type, default_kind, default_expression` of each column.
   std::map<std::string, std::vector<std::vector<Value>>> columns;
   /// `system.data_skipping_indices` of every table, once a layout that declares one asks: its
-  /// rows, or what reading them threw, thrown again to each layout that asks.
+  /// rows; or code 497, thrown again to each layout that asks; or, for any other refusal of the
+  /// statement, each layout reading its own.
   mutable std::optional<std::vector<std::vector<Value>>> indices;
   mutable std::exception_ptr indices_failure;
+  mutable bool indices_by_layout = false;
 
   /// Whether the read holds every one of `wanted`: a check of others reads the engine.
   [[nodiscard]] bool holds(const std::vector<std::string>& wanted) const {
@@ -394,15 +396,15 @@ std::unique_ptr<Catalogue> ClickHouseEngine::catalogue(const std::vector<std::st
         rows.columns[table].push_back(std::vector<Value>(row.begin() + 1, row.end()));
       }
     }
-  } catch (const ResourceBusy&) {
-    throw;
-  } catch (const ResourceClosed&) {
-    throw;
-  } catch (const std::exception&) {
-    // A login whose profile limits the rows of an answer, a table whose definition formatQuery
-    // cannot parse: the check reads table by table instead, and the failure meets it where it met
-    // it.
+  } catch (const ServerError& error) {
+    // A statement cancelled (394) is the check by table's first statement's to report, in its
+    // words. Any other refusal of a statement of the read - a login whose profile limits the rows
+    // of an answer, a table whose definition formatQuery cannot parse - is no read: the check goes
+    // table by table, and the refusal meets it where it met it.
+    if (!error.code() || *error.code() == 394) throw EngineError(error.what());
     return nullptr;
+  } catch (const TransportFailure&) {
+    throw EngineError(std::string(kNotReplayed));
   }
   return std::make_unique<detail::clickhouse::CatalogueRead>(*this, std::move(rows));
 }
@@ -567,7 +569,7 @@ std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(
   if (!indexed.empty()) {
     std::vector<std::vector<Value>> rows;
     try {
-      if (read != nullptr && read->holds(indexed)) {
+      if (read != nullptr && read->holds(indexed) && !read->indices_by_layout) {
         // Once a read, where a check by table read them once a layout.
         if (!read->indices && !read->indices_failure) {
           try {
@@ -576,11 +578,19 @@ std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(
                                    "WHERE database = currentDatabase() AND table IN " +
                                    array_literal(std::vector<std::string>(read->names.begin(), read->names.end())))
                                 .rows;
-          } catch (...) {
-            read->indices_failure = std::current_exception();
+          } catch (const ServerError& error) {
+            if (error.code() == 497) {
+              read->indices_failure = std::current_exception();
+            } else if (error.code() && *error.code() != 394) {
+              read->indices_by_layout = true;  // each layout reads its own, as before
+            } else {
+              throw;
+            }
           }
         }
         if (read->indices_failure) std::rethrow_exception(read->indices_failure);
+      }
+      if (read != nullptr && read->holds(indexed) && read->indices) {
         for (const std::vector<Value>& row : *read->indices) {
           if (std::binary_search(indexed.begin(), indexed.end(), text_at(row, 0))) rows.push_back(row);
         }

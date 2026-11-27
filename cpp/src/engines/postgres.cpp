@@ -366,6 +366,8 @@ Capabilities PostgresEngine::capabilities() noexcept {
 
 std::unique_ptr<Catalogue> PostgresEngine::catalogue(const std::vector<std::string>& tables) {
   const Use use(*this);
+  // Not inside an application transaction, which a statement the server refuses would abort.
+  if (transactions_ > 0 || cx().transaction_status() != PQTRANS_IDLE) return nullptr;
   detail::postgres::CatalogueRows rows;
   rows.names = std::set<std::string>(tables.begin(), tables.end());
   const std::vector<std::string> names(rows.names.begin(), rows.names.end());
@@ -415,13 +417,15 @@ std::unique_ptr<Catalogue> PostgresEngine::catalogue(const std::vector<std::stri
     for (int row = 0; row < columns.rows(); ++row) rows.columns.push_back(column_row(columns, row));
     const Result indexes = connection.execute(std::string(kIndexesInSchema), {in_schema});
     for (int row = 0; row < indexes.rows(); ++row) rows.indexes.push_back(index_row(indexes, row));
-  } catch (const ResourceBusy&) {
-    throw;
-  } catch (const ResourceClosed&) {
-    throw;
-  } catch (const std::exception&) {
-    // A name the server cannot take as text, say: the check reads table by table instead, and the
-    // failure meets it where it met it.
+  } catch (const ServerError& error) {
+    // A connection that fails (class 08, or the connection lost) and a statement cancelled (57) are
+    // the check by table's first statement's to report, in its words. Any other refusal of a
+    // statement of the read - a name the server cannot take as text, say - is no read: the check
+    // goes table by table, and the refusal meets it where it met it.
+    if (connection_->lost() || error.sqlstate().starts_with("08") ||
+        error.sqlstate().starts_with("57")) {
+      throw EngineError("reading the schema failed: " + explain(error.what()));
+    }
     return nullptr;
   }
   return std::make_unique<detail::postgres::CatalogueRead>(*this, std::move(rows));

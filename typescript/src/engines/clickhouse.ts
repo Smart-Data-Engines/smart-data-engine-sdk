@@ -273,8 +273,10 @@ function outbound(value: unknown): unknown {
 }
 
 export class ClickHouseEngine {
-  /** This class's own `catalogue`, which the check of a session's generations takes (`catalogueReader`). */
-  static readonly [READS_ITS_CATALOGUE] = true
+  /** The read of the catalogue this class declares, for these methods (`catalogueReader`). */
+  static readonly [READS_ITS_CATALOGUE]: readonly unknown[] = [
+    this.prototype.catalogue, this.prototype.validateSchema, this.prototype.writeFence,
+  ]
   readonly dialect = 'clickhouse'
   private readonly usage = new UsageGate()
   private readonly target: ConnectionParameters
@@ -539,9 +541,11 @@ export class ClickHouseEngine {
    * for one call and this adapter never keeps: any other read here asks the engine again, and so
    * does the read of a table the catalogue was not asked for.
    *
-   * `null` when the read fails - a login whose profile limits the rows of an answer, a table whose
-   * definition `formatQuery` cannot parse - and the check then reads table by table, so the failure
-   * meets it where it met it. The usage gate's refusals are thrown.
+   * Three statements, and a fourth once a layout declares an index (`skippingIndices`). `null` when
+   * the server refuses a statement of the read for itself - a login whose profile limits the rows of
+   * an answer, a table whose definition `formatQuery` cannot parse: the check then reads table by
+   * table, and the refusal meets it where it met it. A transport that fails, or a statement
+   * cancelled (code 394), is thrown as the first statement of the check by table threw it.
    */
   async catalogue(tables: readonly string[]): Promise<Catalogue | null> {
     const read = await this.readCatalogue(tables)
@@ -590,8 +594,8 @@ export class ClickHouseEngine {
           indices: {},
         }
       } catch (error) {
-        if (error instanceof ResourceBusy || error instanceof ResourceClosed) throw error
-        return null
+        if (refusedForItself(error)) return null
+        throw error
       }
     })
   }
@@ -768,8 +772,11 @@ export class ClickHouseEngine {
     if (indexed.length > 0) {
       let rows: Row[] = []
       try {
-        rows = read !== undefined && indexed.every((table) => read.names.has(table))
-          ? (await this.skippingIndices(read)).filter((row) => indexed.includes(String(row['table'])))
+        const all = read !== undefined && indexed.every((table) => read.names.has(table))
+          ? await this.skippingIndices(read)
+          : null
+        rows = all !== null
+          ? all.filter((row) => indexed.includes(String(row['table'])))
           : await this.query(
             'SELECT table, name, type_full, expr, granularity FROM system.data_skipping_indices ' +
               `WHERE database = currentDatabase() AND table IN (${indexed.map(literal).join(', ')})`,
@@ -864,11 +871,12 @@ export class ClickHouseEngine {
 
   /**
    * The data-skipping indexes of every table of a read, read the first time a layout that declares
-   * one asks: once a read, where a check by table read them once a layout. What the statement threw
-   * - code 497 for a login without the grant - is thrown to each layout that asks, as each statement
-   * of a check by table threw it.
+   * one asks: once a read, where a check by table read them once a layout. Code 497, a login without
+   * the grant, is thrown to each layout that asks, as each statement of a check by table threw it.
+   * `null` when the server refuses the statement for itself otherwise - a limit on its answer: each
+   * layout then reads its own, as before. A transport that fails, or the statement cancelled, throws.
    */
-  private async skippingIndices(read: CatalogueRows): Promise<Row[]> {
+  private async skippingIndices(read: CatalogueRows): Promise<Row[] | null> {
     if (read.indices.answer === undefined) {
       try {
         read.indices.answer = {
@@ -878,11 +886,13 @@ export class ClickHouseEngine {
           ),
         }
       } catch (error) {
-        read.indices.answer = { error }
+        if ((error as { clickhouseCode?: unknown }).clickhouseCode === 497) read.indices.answer = { error }
+        else if (refusedForItself(error)) read.indices.answer = { byLayout: true }
+        else throw error
       }
     }
     if ('error' in read.indices.answer) throw read.indices.answer.error
-    return read.indices.answer.rows
+    return 'rows' in read.indices.answer ? read.indices.answer.rows : null
   }
 
   private async verifySchema(layout: PhysicalLayout, read?: CatalogueRows): Promise<void> {
@@ -1407,6 +1417,19 @@ interface CatalogueRows {
   /** `table, name, type, default_kind, default_expression` of each column, by table. */
   readonly columns: ReadonlyMap<string, readonly Row[]>
   /** `system.data_skipping_indices` of every table, once a layout that declares one asks. */
-  readonly indices: { answer?: { readonly rows: Row[] } | { readonly error: unknown } }
+  readonly indices: {
+    answer?: { readonly rows: Row[] } | { readonly error: unknown } | { readonly byLayout: true }
+  }
+}
+
+/**
+ * Whether the server refused a statement of a read for itself: a code of its own, other than a
+ * statement cancelled (394). A transport that failed carries none, and a usage gate's refusal is the
+ * library's.
+ */
+function refusedForItself(error: unknown): boolean {
+  if (error instanceof ResourceBusy || error instanceof ResourceClosed) return false
+  const code = (error as { clickhouseCode?: unknown } | null)?.clickhouseCode
+  return typeof code === 'number' && code !== 394
 }
 

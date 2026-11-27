@@ -12,7 +12,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from test_runtime_privileges_live import runtime_roles
@@ -256,10 +256,10 @@ def test_a_wrapper_a_subclass_and_a_method_replaced_are_checked_through_their_ow
 
 
 def test_a_name_the_server_cannot_take_leaves_the_first_refusal_to_the_group_before_it() -> None:
-    """PostgreSQL takes no NUL in text, and a map may name a table with one: only the server refuses
-    it. The read of the catalogue names every table of the binding at once and cannot be made, so
+    """PostgreSQL takes no NUL in text, and a map may name a table with one. The read of the
+    catalogue names every table of the binding at once, and psycopg refuses it before sending it;
     the check goes table by table, and group A, whose generation is not the one provisioned, is
-    refused before group B's name is sent, as it was."""
+    refused first, as it was, before group B's name is sent."""
     with runtime_roles("postgres") as roles:
         engine = roles.operator
         sde.clear_registry()
@@ -366,3 +366,190 @@ def test_a_login_whose_answers_are_limited_opens_as_it_did() -> None:
                 )
             engines: dict[str, Any] = {"e": capped}
             sde.Session(model, placement, engines, project_id=PROJECT).close()
+
+
+@contextmanager
+def _failing(dialect: str, engine: Any, marker: str, error: BaseException) -> Iterator[list[str]]:
+    """The engine's client raises ``error`` for every statement carrying ``marker``, and each
+    statement it sends is listed."""
+    sent: list[str] = []
+    if dialect == "postgres":
+        import psycopg
+
+        real = psycopg.Cursor.execute
+
+        def execute(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
+            sent.append(str(query))
+            if marker in str(query):
+                raise error
+            return real(self, query, *args, **kwargs)
+
+        psycopg.Cursor.execute = execute  # type: ignore[method-assign]
+        try:
+            yield sent
+        finally:
+            psycopg.Cursor.execute = real  # type: ignore[method-assign]
+    else:
+        client = engine._cx
+        query = client.query
+
+        def failing_query(sql: str, *args: Any, **kwargs: Any) -> Any:
+            sent.append(sql)
+            if marker in sql:
+                raise error
+            return query(sql, *args, **kwargs)
+
+        client.query = failing_query
+        try:
+            yield sent
+        finally:
+            client.query = query
+
+
+# The first statement of each read of the catalogue, and of ClickHouse's read of its indexes.
+READ = {
+    "postgres": "c.relkind, EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR "
+    "i.inhparent=c.oid) FROM unnest(",
+    "clickhouse": "sorting_key, partition_key FROM system.tables "
+    "WHERE database = currentDatabase() AND has(",
+}
+INDEXES = "FROM system.data_skipping_indices WHERE database = currentDatabase() AND has("
+
+
+def test_a_connection_cut_under_the_read_raises_with_the_server_s_words() -> None:
+    """The connection dies under the opening: the call that meets it raises what the server said
+    (docs/failure-semantics.md), as the first statement of the check by table did. Nothing before
+    the check sends a statement, so the read of the catalogue is that call; it is not taken for a
+    refusal of the read, and the check does not go on table by table on a closed connection."""
+    from psycopg.conninfo import make_conninfo
+
+    from sde.engines.postgres import PostgresEngine
+
+    with runtime_roles("postgres") as roles:
+        model, placement = _map("postgres", 2, "cut")
+        sde.prepare_schema(model, placement, {"e": roles.operator}, project_id=PROJECT)
+        name = "sde_cut_" + roles.namespace[-12:]
+        dsn = os.environ["SDE_POSTGRES_DSN"]
+        cut = PostgresEngine(
+            make_conninfo(dsn, options=f"-csearch_path={roles.namespace}", application_name=name)
+        )
+        cut.connect()
+        try:
+            with PostgresEngine(dsn) as admin:
+                admin._cx.execute(
+                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
+                    "WHERE application_name = %s",
+                    (name,),
+                )
+            with pytest.raises(Exception, match="terminating connection due to administrator"):
+                sde.Session(model, placement, {"e": cut}, project_id=PROJECT)
+        finally:
+            cut.close()
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "clickhouse"])
+def test_a_read_cancelled_or_cut_short_raises_and_a_refused_one_is_read_by_table(
+    dialect: str,
+) -> None:
+    """A statement of the read cancelled (PostgreSQL 57014, ClickHouse 394) or a transport that
+    failed under it is raised as it is: the opening stops, as it stopped at the first statement of
+    the check by table. A statement the server refused for itself (ClickHouse 396, a limit on its
+    answer) is no read, and the check goes table by table and opens."""
+    import psycopg
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    with runtime_roles(dialect) as roles:
+        engine = roles.operator
+        model, placement = _map(dialect, 2, "cx")
+        sde.prepare_schema(model, placement, {"e": engine}, project_id=PROJECT)
+        if dialect == "postgres":
+            stops: list[BaseException] = [
+                psycopg.errors.QueryCanceled("canceling statement due to user request")
+            ]
+        else:
+            stops = [
+                DatabaseError("Code: 394. DB::Exception: Query was cancelled."),
+                sde.EngineError("ClickHouse transport failed; the operation was not replayed"),
+            ]
+        for stop in stops:
+            with _failing(dialect, engine, READ[dialect], stop), pytest.raises(type(stop)):
+                sde.Session(model, placement, {"e": engine}, project_id=PROJECT)
+        if dialect == "clickhouse":
+            refused = DatabaseError(
+                "Code: 396. DB::Exception: Limit for result exceeded. (TOO_MANY_ROWS_OR_BYTES)"
+            )
+            with _failing(dialect, engine, READ[dialect], refused) as sent:
+                sde.Session(model, placement, {"e": engine}, project_id=PROJECT).close()
+            assert sum("FROM system.columns" in sql for sql in sent) >= 4, "read table by table"
+
+
+def test_a_refused_read_of_the_indexes_is_made_layout_by_layout() -> None:
+    """ClickHouse's read of every table's data-skipping indexes, refused by the server for itself
+    (a limit on its answer), is no read: each layout reads its own, as the check by table did. A
+    login without the grant (497) is the case the check reports as unverified, once a read."""
+    from clickhouse_connect.driver.exceptions import DatabaseError
+
+    with runtime_roles("clickhouse") as roles:
+        engine = roles.operator
+        model, placement = _map("clickhouse", 3, "ix", indexed=True)
+        sde.prepare_schema(model, placement, {"e": engine}, project_id=PROJECT)
+        refused = DatabaseError(
+            "Code: 396. DB::Exception: Limit for result exceeded. (TOO_MANY_ROWS_OR_BYTES)"
+        )
+        with _failing("clickhouse", engine, INDEXES, refused) as sent:
+            sde.Session(model, placement, {"e": engine}, project_id=PROJECT).close()
+        by_layout = [
+            sql for sql in sent if "data_skipping_indices" in sql and "AND table IN" in sql
+        ]
+        assert len(by_layout) == 6, sent  # three groups, a source and a copy each
+
+
+def test_no_read_is_made_inside_an_application_transaction() -> None:
+    """PostgreSQL aborts a transaction at a statement it refuses, and every statement of the check
+    by table after it would then be refused too: inside the application's transaction the adapter
+    reads no catalogue, and the check goes table by table, as it did."""
+    with runtime_roles("postgres") as roles:
+        engine = roles.operator
+        model, placement = _map("postgres", 1, "tx")
+        sde.prepare_schema(model, placement, {"e": engine}, project_id=PROJECT)
+        tables = ["tx_t_g000", "tx_c_g000"]
+        assert engine.catalogue(tables) is not None
+        with engine.transaction():
+            assert engine.catalogue(tables) is None
+        assert engine.catalogue(tables) is not None
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "clickhouse"])
+def test_a_fence_replaced_and_a_method_patched_on_the_class_are_checked_through_them(
+    dialect: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``write_fence`` replaced on the instance - a fence of another connection, say - and a
+    ``validate_schema`` patched on the adapter's class are reached by the check, table by table,
+    as before: the class holds the methods it declared the read for, and the read answers only for
+    those."""
+    from sde.write_fence import WriteFence
+
+    with runtime_roles(dialect) as roles:
+        engine = roles.operator
+        model, placement = _map(dialect, 2, "pf")
+        sde.prepare_schema(model, placement, {"e": engine}, project_id=PROJECT)
+
+        class Refusing:
+            def metadata(self, table: str) -> Any:
+                raise sde.EngineError("the client's own fence")
+
+        engine.write_fence = lambda table, *, project_id: WriteFence(
+            cast(Any, Refusing()), table, project_id=project_id
+        )
+        try:
+            with pytest.raises(sde.EngineError, match="the client's own fence"):
+                sde.Session(model, placement, {"e": engine}, project_id=PROJECT)
+        finally:
+            del engine.write_fence
+
+        def patched(self: Any, layout: Any, *, keys: Any = None) -> Any:
+            raise sde.EngineError("a patch of the class")
+
+        monkeypatch.setattr(type(engine), "validate_schema", patched)
+        with pytest.raises(sde.EngineError, match="a patch of the class"):
+            sde.Session(model, placement, {"e": engine}, project_id=PROJECT)

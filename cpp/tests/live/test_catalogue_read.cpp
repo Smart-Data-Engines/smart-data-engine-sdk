@@ -239,6 +239,70 @@ class AnswersItsSchema final : public sde::Engine, public sde::SchemaValidator {
   sde::Engine& inner_;
 };
 
+/// A fence backend of the client's own that refuses to say anything: what a check reaches through
+/// a wrapper's own fences.
+class RefusingFences final : public sde::FenceBackend {
+ public:
+  sde::FenceMetadata metadata(const std::string& /*table*/) override {
+    throw sde::EngineError("the client's own fence");
+  }
+  void add_column(const std::string& /*table*/) override { unreachable(); }
+  void add_constraint(const std::string& /*table*/, const std::string& /*name*/,
+                      const std::string& /*expression*/) override {
+    unreachable();
+  }
+  void drop_constraint(const std::string& /*table*/, const std::string& /*name*/) override {
+    unreachable();
+  }
+  void change_constraints(const std::string& /*table*/,
+                          const std::vector<std::pair<std::string, std::string>>& /*add*/,
+                          const std::vector<std::string>& /*drop*/) override {
+    unreachable();
+  }
+  void drain(const std::string& /*table*/, const std::string& /*project_id*/,
+             const std::string& /*hold*/) override {
+    unreachable();
+  }
+  void restore(const std::string& /*table*/, const std::string& /*project_id*/,
+               const std::string& /*hold*/) override {
+    unreachable();
+  }
+
+ private:
+  [[noreturn]] static void unreachable() { throw sde::EngineError("a session opening changes no fence"); }
+};
+
+/// A wrapper of an adapter whose fences are its own, as a fence on a connection kept for DDL is: its
+/// capabilities are the adapter's, with `fences` its own.
+class AnswersItsFences final : public sde::Engine, public sde::Fencable {
+ public:
+  explicit AnswersItsFences(sde::Engine& inner) : inner_(inner) {}
+  [[nodiscard]] std::string_view dialect() const noexcept override { return inner_.dialect(); }
+  std::vector<sde::PhysicalFinding> ensure_schema(const sde::PhysicalLayout& layout,
+                                                  const sde::Keys& keys) override {
+    return inner_.ensure_schema(layout, keys);
+  }
+  void insert(const std::string& table, const sde::Row& values) override {
+    inner_.insert(table, values);
+  }
+  std::optional<sde::Row> get(const std::string& table, const sde::Row& key) override {
+    return inner_.get(table, key);
+  }
+  void transaction(const std::function<void()>& body) override { inner_.transaction(body); }
+  [[nodiscard]] sde::Capabilities capabilities() noexcept override {
+    sde::Capabilities offered = inner_.capabilities();
+    offered.fences = this;
+    return offered;
+  }
+  sde::WriteFence write_fence(const std::string& table, const std::string& project_id) override {
+    return sde::WriteFence(backend_, table, project_id);
+  }
+
+ private:
+  sde::Engine& inner_;
+  RefusingFences backend_;
+};
+
 std::string refusal_of(const std::function<void()>& body) {
   try {
     body();
@@ -337,15 +401,34 @@ TEST_P(CatalogueRead, AWrapperThatAnswersTheSchemaCheckIsCheckedThroughIt) {
   { const sde::Session session(model, map, {{"e", &side->engine()}}, with_project()); }
 }
 
+TEST_P(CatalogueRead, AWrapperWhoseFencesAreItsOwnIsCheckedThroughThem) {
+  // A wrapper whose fences are its own - a connection kept for DDL, as the adapters advise - is
+  // checked through them, table by table, as before: the read of the catalogue answers only for an
+  // object that answers the schema check and the fences too.
+  const std::unique_ptr<Side> side = side_of(GetParam());
+  SDE_REQUIRE_SIDE(side, GetParam());
+  const sde::Model model = groups_model(2);
+  const sde::PlacementMap map = placed(model, side->dialect(), 2, "pf");
+  sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+  AnswersItsFences wrapper(side->engine());
+  std::string refused;
+  try {
+    const sde::Session session(model, map, {{"e", &wrapper}}, with_project());
+  } catch (const sde::EngineError& error) {
+    refused = error.what();
+  }
+  EXPECT_EQ(refused, "the client's own fence");
+}
+
 INSTANTIATE_TEST_SUITE_P(Engines, CatalogueRead, ::testing::ValuesIn(sde::live::dialects()),
                          sde::live::dialect_name);
 
 #ifdef SDE_LIVE_POSTGRES
 TEST(CatalogueReadPostgres, ANameTheServerCannotTakeLeavesTheFirstRefusalToTheGroupBeforeIt) {
-  // PostgreSQL takes no NUL in text, and a map may name a table with one: only the server refuses
-  // it. The read of the catalogue names every table of the binding at once and cannot be made, so
-  // the check goes table by table, and group A, whose generation is not the one provisioned, is
-  // refused before group B's name is sent, as it was.
+  // PostgreSQL takes no NUL in text, and a map may name a table with one. The read of the catalogue
+  // names every table of the binding at once; libpq ends the text at the NUL, and the server refuses
+  // what is left (22P02). The check goes table by table, and group A, whose generation is not the
+  // one provisioned, is refused first, as it was.
   const std::unique_ptr<Side> side = side_of("postgres");
   SDE_REQUIRE_SIDE(side, "postgres");
   const sde::Model model = sde::load_neutral_model(R"({"entities": [
@@ -376,6 +459,48 @@ TEST(CatalogueReadPostgres, ANameTheServerCannotTakeLeavesTheFirstRefusalToTheGr
               const sde::Session session(model, opening, {{"e", &by_table}}, with_project());
             }));
   EXPECT_EQ(by_catalogue.rfind("the write generation for A is not active", 0), 0U) << by_catalogue;
+}
+
+TEST(CatalogueReadPostgres, NoReadIsMadeInsideAnApplicationTransaction) {
+  // PostgreSQL aborts a transaction at a statement it refuses, and every statement of the check by
+  // table after it would be refused too: inside the application's transaction the adapter reads no
+  // catalogue, and the check goes table by table, as it did.
+  const std::unique_ptr<Side> side = side_of("postgres");
+  SDE_REQUIRE_SIDE(side, "postgres");
+  const sde::Model model = groups_model(1);
+  const sde::PlacementMap map = placed(model, "postgres", 1, "tx");
+  sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+  sde::CatalogueReader* reader = side->engine().capabilities().catalogue;
+  ASSERT_NE(reader, nullptr);
+  const std::vector<std::string> tables{"tx_c_g000", "tx_t_g000"};
+  EXPECT_NE(reader->catalogue(tables), nullptr);
+  side->engine().transaction([&] { EXPECT_EQ(reader->catalogue(tables), nullptr); });
+  EXPECT_NE(reader->catalogue(tables), nullptr);
+}
+
+TEST(CatalogueReadPostgres, AConnectionCutUnderTheReadRaisesWithTheServersWords) {
+  // The connection dies under the opening: the call that meets it raises what the server said
+  // (docs/failure-semantics.md), as the first statement of the check by table did. Nothing before
+  // the check sends a statement, so the read of the catalogue is that call; it is not taken for a
+  // refusal of the read, and the check does not go on table by table on a closed connection.
+  const std::unique_ptr<Side> side = side_of("postgres");
+  SDE_REQUIRE_SIDE(side, "postgres");
+  const sde::Model model = groups_model(2);
+  const sde::PlacementMap map = placed(model, "postgres", 2, "cut");
+  sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+  const std::string name = "sde_cut_" + sde::live::fresh(8);
+  sde::PostgresEngine cut(sde::live::conninfo(side->operator_dsn(), {{"application_name", name}}));
+  cut.connect();
+  side->run("SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = '" +
+            name + "'");
+  std::string refused;
+  try {
+    const sde::Session session(model, map, {{"e", &cut}}, with_project());
+  } catch (const sde::EngineError& error) {
+    refused = error.what();
+  }
+  EXPECT_NE(refused.find("terminating connection due to administrator"), std::string::npos)
+      << refused;
 }
 #endif
 
@@ -448,6 +573,33 @@ TEST(CatalogueReadClickHouse, ALoginWhoseAnswersAreLimitedOpensAsItDid) {
   sde::ClickHouseEngine capped(runtime);
   capped.connect();
   { const sde::Session session(model, map, {{"e", &capped}}, with_project()); }
+}
+
+TEST(CatalogueReadClickHouse, ATransportThatFailsUnderTheReadRaises) {
+  // A transport that fails under the read is raised as the first statement of the check by table
+  // raised it: the opening stops, and the check does not go on table by table.
+  const std::unique_ptr<Side> side = side_of("clickhouse");
+  SDE_REQUIRE_SIDE(side, "clickhouse");
+  const sde::Model model = groups_model(2);
+  const sde::PlacementMap map = placed(model, "clickhouse", 2, "cx");
+  sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+  const sde::detail::clickhouse::Target upstream =
+      sde::detail::clickhouse::parse_dsn(side->operator_dsn());
+  sde::live::ForwardingProxy proxy(upstream.host, upstream.port, [](const std::string& request) {
+    return request.find("sorting_key, partition_key FROM system.tables WHERE database = "
+                        "currentDatabase() AND has(") != std::string::npos
+               ? sde::live::ForwardingProxy::Action::refuse
+               : sde::live::ForwardingProxy::Action::relay;
+  });
+  sde::ClickHouseEngine through(sde::live::with_port(side->operator_dsn(), proxy.port()));
+  through.connect();
+  std::string refused;
+  try {
+    const sde::Session session(model, map, {{"e", &through}}, with_project());
+  } catch (const sde::EngineError& error) {
+    refused = error.what();
+  }
+  EXPECT_EQ(refused.rfind("ClickHouse transport failed", 0), 0U) << refused;
 }
 #endif
 

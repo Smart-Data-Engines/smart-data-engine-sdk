@@ -107,18 +107,19 @@ def _catalogue_reader(engine: Any) -> Callable[[list[str]], Any] | None:
     None to check it table by table.
 
     Only an adapter of this library's own, used as it is, reads its catalogue: its class declares
-    the read itself (``_READS_ITS_CATALOGUE``, which a subclass does not inherit), and the session
-    reaches that class's own ``catalogue``, ``validate_schema`` and ``write_fence``. A subclass, a
-    wrapper - one that delegates through ``__getattr__`` too - and an adapter of the client's are
+    the read itself (``_READS_ITS_CATALOGUE``, which a subclass does not inherit), naming the
+    ``catalogue``, ``validate_schema`` and ``write_fence`` it declared it for, and the session
+    reaches those three. A subclass, a wrapper - one that delegates through ``__getattr__`` too -,
+    a method replaced on the instance or patched on the class, and an adapter of the client's are
     checked table by table, through their own methods, as they were: a read of the catalogue would
     otherwise answer for a ``validate_schema`` it never called.
     """
-    owner = type(engine)
-    if vars(owner).get("_READS_ITS_CATALOGUE") is not True:
+    declared = vars(type(engine)).get("_READS_ITS_CATALOGUE")
+    if not isinstance(declared, tuple) or len(declared) != 3:
         return None
-    for method in ("catalogue", "validate_schema", "write_fence"):
-        reached = getattr(getattr(engine, method, None), "__func__", None)
-        if reached is None or reached is not getattr(owner, method, None):
+    methods = ("catalogue", "validate_schema", "write_fence")
+    for method, original in zip(methods, declared, strict=True):
+        if getattr(getattr(engine, method, None), "__func__", None) is not original:
             return None
     reader: Callable[[list[str]], Any] = engine.catalogue
     return reader

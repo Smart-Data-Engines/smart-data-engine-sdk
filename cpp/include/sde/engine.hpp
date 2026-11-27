@@ -180,8 +180,10 @@ class Catalogue {
 /// An adapter that reads the catalogue of many tables at once, in a number of statements that does
 /// not depend on theirs. Optional: one without it is checked table by table, and so is one whose
 /// `Capabilities` name another object for `schema` or `fences` than for `catalogue` (a wrapper of
-/// an adapter, which answers those itself). Null when the read fails, and the check then reads
-/// table by table, so the failure meets it where it met it.
+/// an adapter, which answers those itself). Null when the server refuses a statement of the read
+/// for itself, with the connection as it was, and the check then reads table by table, so the
+/// refusal meets it where it met it; a connection that fails, or a statement cancelled, is thrown as
+/// the first statement of the check by table threw it.
 class CatalogueReader {
  public:
   virtual ~CatalogueReader() = default;

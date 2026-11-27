@@ -53,16 +53,20 @@ export interface CatalogueReader {
   catalogue(tables: readonly string[]): Promise<Catalogue | null>
 }
 
-/** A class's own declaration that it reads its catalogue: a static member a subclass does not own. */
+/**
+ * A class's own declaration that it reads its catalogue: a static member a subclass does not own,
+ * holding the `catalogue`, `validateSchema` and `writeFence` the class declares it for.
+ */
 export const READS_ITS_CATALOGUE: unique symbol = Symbol('sde.readsItsCatalogue')
 
 /**
  * The read of its catalogue an adapter offers the check of a session's write generations, or
  * `null` to check it table by table. Only an adapter of this library's own, used as it is: its
- * class owns `READS_ITS_CATALOGUE` (a subclass does not), and the session reaches that class's own
- * `catalogue`, `validateSchema` and `writeFence`. A subclass, a wrapper - a Proxy whose trap
- * answers with other methods too - and an adapter of the client's are checked table by table,
- * through their own methods, as they were: a read of the catalogue would otherwise answer for a
+ * class owns `READS_ITS_CATALOGUE` (a subclass does not), naming the `catalogue`, `validateSchema`
+ * and `writeFence` it declared the read for, and the session reaches those three. A subclass, a
+ * wrapper - a Proxy whose trap answers with other methods too -, a method replaced on the instance
+ * or patched on the prototype, and an adapter of the client's are checked table by table, through
+ * their own methods, as they were: a read of the catalogue would otherwise answer for a
  * `validateSchema` it never called.
  */
 function catalogueReader(engine: Engine): CatalogueReader | null {
@@ -70,11 +74,11 @@ function catalogueReader(engine: Engine): CatalogueReader | null {
   if (typeof prototype !== 'object' || prototype === null) return null
   const owner = (prototype as { readonly constructor?: unknown }).constructor
   if (typeof owner !== 'function' || !Object.hasOwn(owner, READS_ITS_CATALOGUE)) return null
-  const own = prototype as Readonly<Record<string, unknown>>
+  const declared: unknown = (owner as unknown as Readonly<Record<symbol, unknown>>)[READS_ITS_CATALOGUE]
+  if (!Array.isArray(declared) || declared.length !== 3) return null
   const reached = engine as unknown as Readonly<Record<string, unknown>>
-  for (const method of ['catalogue', 'validateSchema', 'writeFence']) {
-    if (typeof own[method] !== 'function' || reached[method] !== own[method]) return null
-  }
+  const methods = ['catalogue', 'validateSchema', 'writeFence']
+  if (methods.some((method, at) => reached[method] !== declared[at])) return null
   return engine as unknown as CatalogueReader
 }
 

@@ -13,6 +13,7 @@ import { ClickHouseEngine } from '../src/engines/clickhouse.js'
 import { PostgresEngine } from '../src/engines/postgres.js'
 import { EPOCH_COLUMN } from '../src/generation.js'
 import { WATERMARK_TABLE } from '../src/placement.js'
+import { WriteFence } from '../src/write-fence.js'
 import { fixture, type Database, type Dialect } from './_generation-engines.js'
 import { withRoles } from './_runtime-roles.js'
 
@@ -191,10 +192,10 @@ describe.skipIf(!LIVE)('an opening session reads the catalogue once a binding', 
   }, 300_000)
 
   it("a name the server cannot take leaves the first refusal to the group before it (postgres)", async () => {
-    // PostgreSQL takes no NUL in text, and a map may name a table with one: only the server refuses
-    // it. The read of the catalogue names every table of the binding at once and cannot be made, so
-    // the check goes table by table, and group A, whose generation is not the one provisioned, is
-    // refused before group B's name is sent, as it was.
+    // PostgreSQL takes no NUL in text, and a map may name a table with one. The read of the catalogue
+    // names every table of the binding at once, and the server refuses it (22021); the check goes
+    // table by table, and group A, whose generation is not the one provisioned, is refused first,
+    // as it was.
     await fixture('postgres', async (engine) => {
       const model = buildModel(['A', 'B'].map((name) =>
         entity(name, { fields: { id: T.int64, value: T.int32 }, key: ['id'] })))
@@ -268,6 +269,130 @@ describe.skipIf(!LIVE)('an opening session reads the catalogue once a binding', 
         await (await Session.open(model, placement, { e: capped }, { projectId: PROJECT })).close()
       } finally {
         await capped.close()
+      }
+    })
+  }, 300_000)
+})
+
+/** The engine's one exit to the server throws `error` for every statement carrying `marker`. */
+async function failing<T>(engine: Database, marker: string, error: unknown, body: () => Promise<T>): Promise<[T, string[]]> {
+  const sent: string[] = []
+  const raw = engine as unknown as Record<string, (sql: string, ...rest: unknown[]) => Promise<unknown>>
+  const exit = engine.dialect === 'postgres' ? 'run' : 'send'
+  const real = raw[exit] as (sql: string, ...rest: unknown[]) => Promise<unknown>
+  raw[exit] = (sql: string, ...rest: unknown[]) => {
+    sent.push(sql)
+    return sql.includes(marker) ? Promise.reject(error) : real.call(engine, sql, ...rest)
+  }
+  try {
+    return [await body(), sent]
+  } finally {
+    delete raw[exit]
+  }
+}
+
+// The first statement of each read of the catalogue, and of ClickHouse's read of its indexes.
+const READ: Record<Dialect, string> = {
+  postgres: 'c.relkind AS kind, EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherits FROM unnest(',
+  clickhouse: 'sorting_key, partition_key FROM system.tables WHERE database = currentDatabase() AND has(',
+}
+const INDEXES = 'FROM system.data_skipping_indices WHERE database = currentDatabase() AND has('
+
+/** A server's refusal as the adapters see one: a PostgreSQL SQLSTATE or a ClickHouse code. */
+function refusal(dialect: Dialect, code: string | number, message: string): Error {
+  const error = new Error(message)
+  if (dialect === 'postgres') Object.assign(error, { code })
+  else Object.assign(error, { clickhouseCode: code })
+  return error
+}
+
+describe.skipIf(!LIVE)('a read of the catalogue that fails', () => {
+  it.each(['postgres', 'clickhouse'] as const)('cancelled or cut short raises, refused for itself is read table by table (%s)', async (dialect) => {
+    // A statement of the read cancelled (PostgreSQL 57014, ClickHouse 394), a connection that failed
+    // under it (PostgreSQL 57P01, 08006) or a transport that failed is thrown as it is: the opening stops, as it stopped at the first statement of
+    // the check by table. A statement the server refused for itself (ClickHouse 396, a limit on its
+    // answer) is no read, and the check goes table by table and opens.
+    await fixture(dialect, async (engine) => {
+      const { model, placement } = placed(dialect, 2, 'cx')
+      await prepareSchema(model, placement, { e: engine }, { projectId: PROJECT })
+      // A connection cut while idle is one node-postgres reports before the read, as it did; one
+      // cut under the read reaches it as the server's words with SQLSTATE 57P01 or 08006.
+      const stops = dialect === 'postgres'
+        ? [refusal(dialect, '57014', 'canceling statement due to user request'),
+          refusal(dialect, '57P01', 'terminating connection due to administrator command'),
+          refusal(dialect, '08006', 'connection failure')]
+        : [refusal(dialect, 394, 'Code: 394. DB::Exception: Query was cancelled'), new Error('socket hang up')]
+      for (const stop of stops) {
+        await expect(failing(engine, READ[dialect], stop, () => Session.open(model, placement, { e: engine }, { projectId: PROJECT })))
+          .rejects.toBe(stop)
+      }
+      if (dialect === 'clickhouse') {
+        const refused = refusal(dialect, 396, 'Code: 396. DB::Exception: Limit for result exceeded')
+        const [session, sent] = await failing(engine, READ[dialect], refused,
+          () => Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+        await session.close()
+        expect(sent.filter((sql) => sql.includes('FROM system.columns')).length).toBeGreaterThanOrEqual(4)
+      }
+    })
+  }, 300_000)
+
+  it('a refused read of the indexes is made layout by layout (clickhouse)', async () => {
+    // ClickHouse's read of every table's data-skipping indexes, refused by the server for itself, is
+    // no read: each layout reads its own, as the check by table did.
+    await fixture('clickhouse', async (engine) => {
+      const { model, placement } = placed('clickhouse', 3, 'ix', true)
+      await prepareSchema(model, placement, { e: engine }, { projectId: PROJECT })
+      const refused = refusal('clickhouse', 396, 'Code: 396. DB::Exception: Limit for result exceeded')
+      const [session, sent] = await failing(engine, INDEXES, refused,
+        () => Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+      await session.close()
+      expect(sent.filter((sql) => sql.includes('data_skipping_indices') && sql.includes('AND table IN')).length).toBe(6)
+    })
+  }, 300_000)
+
+  it('no read is made inside an application transaction (postgres)', async () => {
+    // PostgreSQL aborts a transaction at a statement it refuses, and every statement of the check by
+    // table after it would be refused too: inside the application's transaction the adapter reads no
+    // catalogue, and the check goes table by table, as it did.
+    await fixture('postgres', async (engine) => {
+      const { model, placement } = placed('postgres', 1, 'tx')
+      await prepareSchema(model, placement, { e: engine }, { projectId: PROJECT })
+      const pg = engine as PostgresEngine
+      const tables = ['tx_t_g000', 'tx_c_g000']
+      expect(await pg.catalogue(tables)).not.toBeNull()
+      await pg.transaction(async () => {
+        expect(await pg.catalogue(tables)).toBeNull()
+      })
+      expect(await pg.catalogue(tables)).not.toBeNull()
+    })
+  }, 300_000)
+
+  it.each(['postgres', 'clickhouse'] as const)('a fence replaced and a method patched on the prototype are checked through them (%s)', async (dialect) => {
+    // A `writeFence` replaced on the instance - a fence of another connection, say - and a
+    // `validateSchema` patched on the adapter's prototype are reached by the check, table by table,
+    // as before: the class holds the methods it declared the read for, and the read answers only for
+    // those.
+    await fixture(dialect, async (engine) => {
+      const { model, placement } = placed(dialect, 2, 'pf')
+      await prepareSchema(model, placement, { e: engine }, { projectId: PROJECT })
+      const own = engine as unknown as Record<string, unknown>
+      own['writeFence'] = (table: string, options: { projectId: string }) => new WriteFence({
+        metadata: async () => { throw new Error("the client's own fence") },
+      } as unknown as ConstructorParameters<typeof WriteFence>[0], table, options)
+      try {
+        await expect(Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+          .rejects.toThrow("the client's own fence")
+      } finally {
+        delete own['writeFence']
+      }
+      const prototype = Object.getPrototypeOf(engine) as Record<string, unknown>
+      const original = prototype['validateSchema']
+      prototype['validateSchema'] = async () => { throw new Error('a patch of the prototype') }
+      try {
+        await expect(Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+          .rejects.toThrow('a patch of the prototype')
+      } finally {
+        prototype['validateSchema'] = original
       }
     })
   }, 300_000)

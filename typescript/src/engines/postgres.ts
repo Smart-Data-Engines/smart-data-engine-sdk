@@ -293,8 +293,10 @@ export interface PostgresOptions {
 }
 
 export class PostgresEngine {
-  /** This class's own `catalogue`, which the check of a session's generations takes (`catalogueReader`). */
-  static readonly [READS_ITS_CATALOGUE] = true
+  /** The read of the catalogue this class declares, for these methods (`catalogueReader`). */
+  static readonly [READS_ITS_CATALOGUE]: readonly unknown[] = [
+    this.prototype.catalogue, this.prototype.validateSchema, this.prototype.writeFence,
+  ]
   readonly dialect = 'postgres'
   private client: ClientLike | null = null
   private transactions = 0
@@ -457,11 +459,14 @@ export class PostgresEngine {
    * never keeps: any other read here asks the engine again, and so does the read of a table the
    * catalogue was not asked for.
    *
-   * `null` when the read fails - a name the server cannot take as text, say - and the check then
-   * reads table by table, so the failure meets it where it met it. The usage gate's refusals are
-   * thrown.
+   * `null` when the server refuses a statement of the read for itself, with the connection as it
+   * was - a name it cannot take as text, say - and the check then reads table by table, so the
+   * refusal meets it where it met it; and `null` inside an application transaction, which a refused
+   * statement would abort. A connection that fails (SQLSTATE class 08, or the connection lost), or a
+   * statement cancelled (class 57), is thrown as the first statement of the check by table threw it.
    */
   async catalogue(tables: readonly string[]): Promise<Catalogue | null> {
+    if (this.transactions > 0) return null
     const read = await this.readCatalogue(tables)
     if (read === null) return null
     return {
@@ -534,7 +539,9 @@ export class PostgresEngine {
           },
         }
       } catch (error) {
-        if (error instanceof ResourceBusy || error instanceof ResourceClosed) throw error
+        const state = (error as { code?: unknown } | null)?.code
+        if (error instanceof ResourceBusy || error instanceof ResourceClosed || this.lost !== null ||
+          typeof state !== 'string' || state.startsWith('08') || state.startsWith('57')) throw error
         return null
       }
     })

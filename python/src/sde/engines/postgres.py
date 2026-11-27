@@ -25,7 +25,7 @@ from typing import Any
 
 from .._usage import UsageGate, guarded
 from ..bulk import batch_columns
-from ..errors import EngineError, MigrationRefused, ResourceBusy, ResourceClosed
+from ..errors import EngineError, MigrationRefused
 from ..explain import (
     Cost,
     QueryPlan,
@@ -159,7 +159,6 @@ class PostgresEngine:
     """A thin adapter over psycopg. Deliberately thin: it executes decisions, it makes none."""
 
     dialect = "postgres"
-    _READS_ITS_CATALOGUE = True  # this class's own `catalogue` (sde.generation._catalogue_reader)
 
     def __init__(self, dsn: str) -> None:
         try:
@@ -453,16 +452,22 @@ class PostgresEngine:
         search path, the schema in ``current_schema()``. A value the check holds for one call and
         this adapter never keeps: any other read here asks the engine again.
 
-        None when the read fails - a name the server cannot take as text, say - and the check then
-        reads table by table, so the failure meets it where it met it. The usage gate's refusals
-        are raised."""
+        None when a statement of the read is refused for itself, with the connection as it was - a
+        name that cannot be sent as text, say - and the check then reads table by table, so the
+        refusal meets it where it met it; and None inside an application transaction, which a
+        refused statement would abort. A connection that fails (SQLSTATE class 08, or the
+        connection broken), or a statement cancelled (class 57), raises as the first statement of
+        the check by table raised it."""
+        if self._cx.info.transaction_status != self._psycopg.pq.TransactionStatus.IDLE:
+            return None
         names = sorted(set(tables))
         quoted = {_quote(name): name for name in names}
         try:
             return self._catalogue(names, quoted)
-        except (ResourceBusy, ResourceClosed):
-            raise
-        except Exception:
+        except self._psycopg.Error as exc:
+            state = exc.sqlstate or ""
+            if self._cx.broken or self._cx.closed or state.startswith(("08", "57")):
+                raise
             return None
 
     def _catalogue(self, names: list[str], quoted: dict[str, str]) -> PostgresCatalogue:
@@ -516,6 +521,11 @@ class PostgresEngine:
         """Check the existing physical columns without issuing DDL; report the physical design."""
         self._verify_schema(layout)
         return () if keys is None else self._physical_findings(layout, keys)
+
+    # The read of the catalogue this class declares, for the methods it declares it for
+    # (sde.generation._catalogue_reader): a subclass does not inherit it, and a method patched on
+    # the class is not one of these.
+    _READS_ITS_CATALOGUE = (catalogue, validate_schema, write_fence)
 
     def _physical_findings(
         self,
