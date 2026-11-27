@@ -29,7 +29,7 @@
  * one of them would be a dependency they inherit and a version conflict they may have to resolve.
  */
 
-import { EPOCH_COLUMN, type Catalogue } from '../generation.js'
+import { EPOCH_COLUMN, READS_ITS_CATALOGUE, type Catalogue } from '../generation.js'
 import { emit } from '../events.js'
 import type { EventSink } from '../events.js'
 import { isIP } from 'node:net'
@@ -39,7 +39,7 @@ import { UsageGate } from '../_usage.js'
 import { batchColumns } from '../bulk.js'
 import { readRow, readSql, summarySql, type ReadColumn, type ReadPlan } from '../query.js'
 import { compareCodePoints } from '../canonical.js'
-import { EngineError, MigrationRefused, SdeError } from '../errors.js'
+import { EngineError, MigrationRefused, ResourceBusy, ResourceClosed } from '../errors.js'
 import { copyRefusal, ownedCopyMarker } from '../ownership.js'
 import type { TableFacts } from '../table-marks.js'
 import { loopback } from './_transport.js'
@@ -293,6 +293,8 @@ export interface PostgresOptions {
 }
 
 export class PostgresEngine {
+  /** This class's own `catalogue`, which the check of a session's generations takes (`catalogueReader`). */
+  static readonly [READS_ITS_CATALOGUE] = true
   readonly dialect = 'postgres'
   private client: ClientLike | null = null
   private transactions = 0
@@ -446,17 +448,22 @@ export class PostgresEngine {
   }
 
   /**
-   * One read of the catalogue for `tables` (format contract §7c): what an opening session checks of
-   * each - its columns, its indexes, its write fence - in five statements whatever their number,
-   * where a check by table sent five a table. Each name is resolved as the check by table resolves
-   * it: a fence through the search path, the schema in `current_schema()`; and the rows go through
-   * the same interpretation (`verifySchema`, `physicalFindings`, `postgresFenceMetadata`), so the
+   * One read of the catalogue for `tables`, for the check of a session's write generations (format
+   * contract §7c): what that check reads of each - its columns, its indexes, its write fence - in
+   * five statements whatever their number, where a check by table sent five a table. Each name is
+   * resolved as the check by table resolves it: a fence through the search path, the schema in
+   * `current_schema()`; and the rows go through the same interpretation (`verifySchema`, `physicalFindings`, `postgresFenceMetadata`), so the
    * answers and the refusals are theirs. A value the check holds for one call and this adapter
    * never keeps: any other read here asks the engine again, and so does the read of a table the
    * catalogue was not asked for.
+   *
+   * `null` when the read fails - a name the server cannot take as text, say - and the check then
+   * reads table by table, so the failure meets it where it met it. The usage gate's refusals are
+   * thrown.
    */
-  async catalogue(tables: readonly string[]): Promise<Catalogue> {
+  async catalogue(tables: readonly string[]): Promise<Catalogue | null> {
     const read = await this.readCatalogue(tables)
+    if (read === null) return null
     return {
       validateSchema: (layout, options = {}) => this.usage.operation(async () => {
         await this.verifySchema(layout, read)
@@ -475,7 +482,7 @@ export class PostgresEngine {
     }
   }
 
-  private async readCatalogue(tables: readonly string[]): Promise<CatalogueRows> {
+  private async readCatalogue(tables: readonly string[]): Promise<CatalogueRows | null> {
     const names = [...new Set(tables)].sort()
     const quoted = new Map(names.map((name) => [QUOTE['postgres']!(name), name]))
     const byName = (rows: readonly Record<string, unknown>[]): Map<string, Row[]> => {
@@ -527,8 +534,8 @@ export class PostgresEngine {
           },
         }
       } catch (error) {
-        if (error instanceof SdeError) throw error
-        throw new EngineError(`the catalogue of ${names.length} table(s) could not be read: ${message(error)}`)
+        if (error instanceof ResourceBusy || error instanceof ResourceClosed) throw error
+        return null
       }
     })
   }

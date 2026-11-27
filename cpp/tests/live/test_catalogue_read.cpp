@@ -67,18 +67,26 @@ sde::Model groups_model(int groups) {
   return sde::load_neutral_model(R"({"entities": [)" + entities + "]}");
 }
 
-/// Each group a source and a copy on one binding, `e`, with a write generation (contract 4).
+/// Each group a source and a copy on one binding, `e`, with a write generation (contract 4);
+/// `indexed`, a map of contract 5 whose every table declares an index on `value`.
 sde::PlacementMap placed(const sde::Model& model, const std::string& dialect, int groups,
-                         const std::string& tag) {
+                         const std::string& tag, bool indexed = false) {
   const std::string columns = R"({"id": ")" + sde::column_type("int64", dialect) +
                               R"(", "value": ")" + sde::column_type("int32", dialect) +
                               R"(", "at": ")" + sde::column_type("timestamptz", dialect) + R"("})";
   const auto material = [&](const std::string& id, const std::string& entity,
                             const std::string& table) {
+    std::string indexes;
+    if (indexed) {
+      indexes = R"(, "indexes": [{"entity": ")" + entity + R"(", "name": ")" + table +
+                R"(_value", "columns": ["value"])" +
+                (dialect == "clickhouse" ? R"(, "method": "minmax", "granularity": 1)" : "") + "}]";
+    }
     return R"({"engine": "e", "id": ")" + id + R"(", "layout": {"tables": {")" + entity + R"(": ")" +
-           table + R"("}, "columns": {")" + entity + R"(": )" + columns + "}}}";
+           table + R"("}, "columns": {")" + entity + R"(": )" + columns + "}" + indexes + "}}";
   };
-  std::string body = R"({"contract": 4, "project_id": ")" + kProject + R"(", "model_version": ")" +
+  std::string body = R"({"contract": )" + std::string(indexed ? "5" : "4") +
+                     R"(, "project_id": ")" + kProject + R"(", "model_version": ")" +
                      model.version() + R"(", "map_version": 1, "groups": {)";
   for (int n = 0; n < groups; ++n) {
     const std::string name = group_name(n);
@@ -200,6 +208,37 @@ class ByTable final : public sde::Engine {
   sde::Engine& inner_;
 };
 
+/// A wrapper of an adapter that answers the schema check itself, as a client's wrapper may: its
+/// capabilities are the adapter's, with `schema` its own, which refuses.
+class AnswersItsSchema final : public sde::Engine, public sde::SchemaValidator {
+ public:
+  explicit AnswersItsSchema(sde::Engine& inner) : inner_(inner) {}
+  [[nodiscard]] std::string_view dialect() const noexcept override { return inner_.dialect(); }
+  std::vector<sde::PhysicalFinding> ensure_schema(const sde::PhysicalLayout& layout,
+                                                  const sde::Keys& keys) override {
+    return inner_.ensure_schema(layout, keys);
+  }
+  void insert(const std::string& table, const sde::Row& values) override {
+    inner_.insert(table, values);
+  }
+  std::optional<sde::Row> get(const std::string& table, const sde::Row& key) override {
+    return inner_.get(table, key);
+  }
+  void transaction(const std::function<void()>& body) override { inner_.transaction(body); }
+  [[nodiscard]] sde::Capabilities capabilities() noexcept override {
+    sde::Capabilities offered = inner_.capabilities();
+    offered.schema = this;
+    return offered;
+  }
+  std::vector<sde::PhysicalFinding> validate_schema(const sde::PhysicalLayout& /*layout*/,
+                                                    const sde::Keys& /*keys*/) override {
+    throw sde::EngineError("the client's own check");
+  }
+
+ private:
+  sde::Engine& inner_;
+};
+
 std::string refusal_of(const std::function<void()>& body) {
   try {
     body();
@@ -212,21 +251,26 @@ std::string refusal_of(const std::function<void()>& body) {
 class CatalogueRead : public ::testing::TestWithParam<std::string> {};
 
 TEST_P(CatalogueRead, AnOpeningSendsAsManyStatementsForOneGroupAsForTwenty) {
+  // With an index declared on every table too: ClickHouse reads its data-skipping indexes once a
+  // read of the catalogue, not once a layout.
   const std::unique_ptr<Side> side = side_of(GetParam());
   SDE_REQUIRE_SIDE(side, GetParam());
   const std::unique_ptr<Counted> through = counted(*side);
-  std::map<int, std::size_t> counts;
-  for (const int groups : {1, 4, 20}) {
-    const sde::Model model = groups_model(groups);
-    const sde::PlacementMap map = placed(model, side->dialect(), groups, "n" + std::to_string(groups));
-    sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
-    const std::size_t before = through->statements();
-    { const sde::Session session(model, map, {{"e", &through->engine()}}, with_project()); }
-    counts[groups] = through->statements() - before;
+  for (const bool indexed : {false, true}) {
+    std::map<int, std::size_t> counts;
+    for (const int groups : {1, 4, 20}) {
+      const sde::Model model = groups_model(groups);
+      const sde::PlacementMap map = placed(model, side->dialect(), groups,
+                                           (indexed ? "i" : "n") + std::to_string(groups), indexed);
+      sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+      const std::size_t before = through->statements();
+      { const sde::Session session(model, map, {{"e", &through->engine()}}, with_project()); }
+      counts[groups] = through->statements() - before;
+    }
+    EXPECT_GT(counts[1], 0U) << "indexed " << indexed;
+    EXPECT_EQ(counts[4], counts[1]) << "indexed " << indexed;
+    EXPECT_EQ(counts[20], counts[1]) << "indexed " << indexed;
   }
-  EXPECT_GT(counts[1], 0U);
-  EXPECT_EQ(counts[4], counts[1]);
-  EXPECT_EQ(counts[20], counts[1]);
 }
 
 TEST_P(CatalogueRead, TheFirstRefusalAndItsWordsAreTheCheckByTables) {
@@ -273,7 +317,138 @@ TEST_P(CatalogueRead, AFenceMadeAfterTheOpeningReadsTheEngine) {
   EXPECT_GT(through->statements(), before);
 }
 
+TEST_P(CatalogueRead, AWrapperThatAnswersTheSchemaCheckIsCheckedThroughIt) {
+  // Only one object answering the read, the schema check and the fences reads its catalogue: a
+  // wrapper that answers the schema check itself is checked through it, table by table, as
+  // before. The adapter itself opens, the control.
+  const std::unique_ptr<Side> side = side_of(GetParam());
+  SDE_REQUIRE_SIDE(side, GetParam());
+  const sde::Model model = groups_model(2);
+  const sde::PlacementMap map = placed(model, side->dialect(), 2, "w");
+  sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+  AnswersItsSchema wrapper(side->engine());
+  std::string refused;
+  try {
+    const sde::Session session(model, map, {{"e", &wrapper}}, with_project());
+  } catch (const sde::EngineError& error) {
+    refused = error.what();
+  }
+  EXPECT_EQ(refused, "the client's own check");
+  { const sde::Session session(model, map, {{"e", &side->engine()}}, with_project()); }
+}
+
 INSTANTIATE_TEST_SUITE_P(Engines, CatalogueRead, ::testing::ValuesIn(sde::live::dialects()),
                          sde::live::dialect_name);
+
+#ifdef SDE_LIVE_POSTGRES
+TEST(CatalogueReadPostgres, ANameTheServerCannotTakeLeavesTheFirstRefusalToTheGroupBeforeIt) {
+  // PostgreSQL takes no NUL in text, and a map may name a table with one: only the server refuses
+  // it. The read of the catalogue names every table of the binding at once and cannot be made, so
+  // the check goes table by table, and group A, whose generation is not the one provisioned, is
+  // refused before group B's name is sent, as it was.
+  const std::unique_ptr<Side> side = side_of("postgres");
+  SDE_REQUIRE_SIDE(side, "postgres");
+  const sde::Model model = sde::load_neutral_model(R"({"entities": [
+      {"name": "A", "fields": [{"name": "id", "type": "int64"}, {"name": "value", "type": "int32"}],
+       "key": ["id"]},
+      {"name": "B", "fields": [{"name": "id", "type": "int64"}, {"name": "value", "type": "int32"}],
+       "key": ["id"]}]})");
+  const auto placed_ab = [&](const std::string& b_table, int a_epoch) {
+    const auto group = [](const std::string& name, const std::string& table, int epoch) {
+      return "\"" + name + R"(": {"write_epoch": )" + std::to_string(epoch) +
+             R"(, "source": {"engine": "e", "id": ")" + name + R"(@source", "layout": {"tables": {")" +
+             name + R"(": ")" + table + R"("}, "columns": {")" + name +
+             R"(": {"id": "bigint", "value": "integer"}}}}})";
+    };
+    sde::LoadOptions options;
+    options.model = &model;
+    return sde::load_map(R"({"contract": 4, "project_id": ")" + kProject + R"(", "model_version": ")" +
+                             model.version() + R"(", "map_version": 1, "groups": {)" +
+                             group("A", "nul_a", a_epoch) + ", " + group("B", b_table, 1) + "}}",
+                         options);
+  };
+  sde::prepare_schema(model, placed_ab("nul_b", 1), {{"e", &side->engine()}}, kProject);
+  const sde::PlacementMap opening = placed_ab(R"(nul_b\u0000x)", 2);
+  ByTable by_table(side->engine());
+  const std::string by_catalogue = refusal_of(
+      [&] { const sde::Session session(model, opening, {{"e", &side->engine()}}, with_project()); });
+  EXPECT_EQ(by_catalogue, refusal_of([&] {
+              const sde::Session session(model, opening, {{"e", &by_table}}, with_project());
+            }));
+  EXPECT_EQ(by_catalogue.rfind("the write generation for A is not active", 0), 0U) << by_catalogue;
+}
+#endif
+
+#ifdef SDE_LIVE_CLICKHOUSE
+TEST(CatalogueReadClickHouse, ALoginWhoseAnswersAreLimitedOpensAsItDid) {
+  // A ClickHouse login whose profile caps the rows of an answer: every statement of the library
+  // makes that an error rather than a shorter answer (format contract section 7o). The cap is
+  // above what connecting reads, and below the read of the catalogue, which answers a row a column
+  // of every table of the binding at once; so the check goes table by table, where no statement
+  // answers more than a table's columns, and the session opens as it did.
+  const std::unique_ptr<Side> side = side_of("clickhouse");
+  SDE_REQUIRE_SIDE(side, "clickhouse");
+  const sde::live::ClickHouseAdmin root(*sde::live::dsn_from("SDE_CLICKHOUSE_DSN"));
+  const sde::Json counted_settings =
+      *root.rows("SELECT toString(count()) AS n FROM system.settings")[0].find("n");
+  const int cap = std::stoi(counted_settings.as_string()) + 100;
+  const int width = cap / 40 + 5;  // 40 tables of `width` columns and the epoch's: over the cap
+  std::string fields = R"({"name": "id", "type": "int64"})";
+  std::string columns = R"({"id": "Int64")";
+  for (int n = 0; n < width; ++n) {
+    std::string field = std::to_string(n);
+    field = "f" + std::string(3 - field.size(), '0') + field;
+    fields += R"(, {"name": ")" + field + R"(", "type": "int32"})";
+    columns += R"(, ")" + field + R"(": "Int32")";
+  }
+  columns += "}";
+  std::string entities;
+  for (int n = 0; n < 20; ++n) {
+    entities += std::string(n == 0 ? "" : ", ") + R"({"name": ")" + group_name(n) +
+                R"(", "fields": [)" + fields + R"(], "key": ["id"]})";
+  }
+  const sde::Model model = sde::load_neutral_model(R"({"entities": [)" + entities + "]}");
+  std::string body = R"({"contract": 4, "project_id": ")" + kProject + R"(", "model_version": ")" +
+                     model.version() + R"(", "map_version": 1, "groups": {)";
+  const auto material = [&](const std::string& id, const std::string& entity,
+                            const std::string& table) {
+    return R"({"engine": "e", "id": ")" + id + R"(", "layout": {"tables": {")" + entity + R"(": ")" +
+           table + R"("}, "columns": {")" + entity + R"(": )" + columns + "}}";
+  };
+  std::vector<std::string> tables;
+  for (int n = 0; n < 20; ++n) {
+    const std::string name = group_name(n);
+    tables.push_back("cap_t_" + lower(name));
+    tables.push_back("cap_c_" + lower(name));
+    body += std::string(n == 0 ? "" : ", ") + "\"" + name + R"(": {"write_epoch": 1, "source": )" +
+            material(name + "@source", name, tables[tables.size() - 2]) + R"(}, "derived": [)" +
+            material(name + "@copy", name, tables.back()) +
+            R"(, "lag_budget_ms": 60000}], "also_write": [")" + name + R"(@copy"]})";
+  }
+  body += "}}";
+  sde::LoadOptions options;
+  options.model = &model;
+  const sde::PlacementMap map = sde::load_map(body, options);
+  sde::prepare_schema(model, map, {{"e", &side->engine()}}, kProject);
+  for (const std::string& table : tables) side->grant(table);
+  side->grant("sde_map_state");
+  const std::string runtime = side->runtime_dsn();
+  const std::size_t from = runtime.find("://") + 3;
+  const std::string user = runtime.substr(from, runtime.find_first_of(":@", from) - from);
+  root.run("ALTER USER `" + user + "` SETTINGS max_result_rows = " + std::to_string(cap));
+  // The cap is in force for this login: the control.
+  std::string capped_answer;
+  try {
+    (void)sde::live::ClickHouseAdmin(runtime).rows(
+        "SELECT name FROM system.columns WHERE database = currentDatabase()");
+  } catch (const std::exception& error) {
+    capped_answer = error.what();
+  }
+  EXPECT_NE(capped_answer.find("396"), std::string::npos) << capped_answer;
+  sde::ClickHouseEngine capped(runtime);
+  capped.connect();
+  { const sde::Session session(model, map, {{"e", &capped}}, with_project()); }
+}
+#endif
 
 }  // namespace

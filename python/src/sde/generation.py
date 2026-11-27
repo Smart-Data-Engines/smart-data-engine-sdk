@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from .errors import MigrationRefused
@@ -102,6 +102,28 @@ def refuse_a_fencing_engine(group: str, engine_name: str, engine: object) -> Non
         )
 
 
+def _catalogue_reader(engine: Any) -> Callable[[list[str]], Any] | None:
+    """The read of its catalogue an adapter offers the check of a session's write generations, or
+    None to check it table by table.
+
+    Only an adapter of this library's own, used as it is, reads its catalogue: its class declares
+    the read itself (``_READS_ITS_CATALOGUE``, which a subclass does not inherit), and the session
+    reaches that class's own ``catalogue``, ``validate_schema`` and ``write_fence``. A subclass, a
+    wrapper - one that delegates through ``__getattr__`` too - and an adapter of the client's are
+    checked table by table, through their own methods, as they were: a read of the catalogue would
+    otherwise answer for a ``validate_schema`` it never called.
+    """
+    owner = type(engine)
+    if vars(owner).get("_READS_ITS_CATALOGUE") is not True:
+        return None
+    for method in ("catalogue", "validate_schema", "write_fence"):
+        reached = getattr(getattr(engine, method, None), "__func__", None)
+        if reached is None or reached is not getattr(owner, method, None):
+            return None
+    reader: Callable[[list[str]], Any] = engine.catalogue
+    return reader
+
+
 def validate_generations(
     model: LogicalModel,
     placement: PlacementMap,
@@ -124,10 +146,12 @@ def validate_generations(
         raise MigrationRefused("the generation-bearing map names another session model")
     from .write_fence import checked_fence_state  # write_fence reads this module's constants
 
-    # One read of the catalogue a binding, where its adapter offers one (`catalogue`): every table
-    # of its groups with a write generation, read when the check first reaches the binding, so a
-    # refusal comes where it came when each table was read on its own. The read is a value of this
-    # call alone, never the adapter's.
+    # One read of the catalogue a binding, where the binding is one of this library's own adapters
+    # (`_catalogue_reader`): every table of its groups with a write generation, read when the check
+    # first reaches the binding, so a refusal comes where it came when each table was read on its
+    # own. A read the adapter could not make is None, and the binding is checked table by table, as
+    # it was: whatever failed meets the check where it met it. The read is a value of this call
+    # alone, never the adapter's.
     fenced: dict[str, set[str]] = {}
     for spot in placement.groups.values():
         if spot.write_epoch is not None:
@@ -137,9 +161,9 @@ def validate_generations(
 
     def catalogue_of(engine_name: str) -> Any:
         if engine_name not in catalogues:
-            reader = getattr(engines[engine_name], "catalogue", None)
+            reader = _catalogue_reader(engines[engine_name])
             catalogues[engine_name] = (
-                reader(sorted(fenced[engine_name])) if callable(reader) else None
+                None if reader is None else reader(sorted(fenced[engine_name]))
             )
         return catalogues[engine_name]
 
@@ -169,8 +193,8 @@ def validate_generations(
             checked = cast(Fencable, engines[material.engine]) if catalogue is None else catalogue
             findings.extend(checked.validate_schema(material.layout, keys=keys))
             for table in sorted(material.layout.tables.values()):
-                # The fence is made either way: it refuses a name it cannot fence (the library's
-                # own tables) before any read, and the catalogue stands in only for its reads.
+                # The fence is made either way, so what its constructor refuses is refused where
+                # it was; the catalogue stands in for the fence's own reads alone.
                 fence = cast(Fencable, engines[material.engine]).write_fence(
                     table, project_id=local_project
                 )

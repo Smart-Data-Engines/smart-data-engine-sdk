@@ -9,8 +9,12 @@
  */
 import { describe, expect, it } from 'vitest'
 import { buildModel, entity, loadMap, prepareSchema, Session, T } from '../src/index.js'
+import { ClickHouseEngine } from '../src/engines/clickhouse.js'
+import { PostgresEngine } from '../src/engines/postgres.js'
 import { EPOCH_COLUMN } from '../src/generation.js'
+import { WATERMARK_TABLE } from '../src/placement.js'
 import { fixture, type Database, type Dialect } from './_generation-engines.js'
+import { withRoles } from './_runtime-roles.js'
 
 const LIVE = process.env['SDE_POSTGRES_DSN'] !== undefined && process.env['SDE_CLICKHOUSE_DSN'] !== undefined
 const PROJECT = '7'.repeat(32)
@@ -21,15 +25,23 @@ const SHAPE: Record<Dialect, Record<string, string>> = {
   clickhouse: { id: 'Int64', value: 'Int32', at: "DateTime64(6, 'UTC')" },
 }
 
-function placed(dialect: Dialect, groups: number, tag: string) {
+/**
+ * Each group a source and a copy on one binding, `e`, with a write generation; `indexed`, a map of
+ * contract 5 whose every table declares an index on `value`.
+ */
+function placed(dialect: Dialect, groups: number, tag: string, indexed = false) {
   const names = Array.from({ length: groups }, (_, n) => `G${String(n).padStart(3, '0')}`)
   const model = buildModel(names.map((name) =>
     entity(name, { fields: { id: T.int64, value: T.int32, at: T.timestamptz }, key: ['id'] })))
   const material = (id: string, entityName: string, table: string) => ({
-    engine: 'e', id, layout: { tables: { [entityName]: table }, columns: { [entityName]: SHAPE[dialect] } },
+    engine: 'e', id, layout: {
+      tables: { [entityName]: table }, columns: { [entityName]: SHAPE[dialect] },
+      ...(indexed ? { indexes: [{ entity: entityName, name: `${table}_value`, columns: ['value'],
+        ...(dialect === 'clickhouse' ? { method: 'minmax', granularity: 1 } : {}) }] } : {}),
+    },
   })
   const body = {
-    contract: 4, project_id: PROJECT, model_version: model.version, map_version: 1,
+    contract: indexed ? 5 : 4, project_id: PROJECT, model_version: model.version, map_version: 1,
     groups: Object.fromEntries(names.map((name) => [name, {
       write_epoch: 1,
       source: material(`${name}@source`, name, `${tag}_t_${name.toLowerCase()}`),
@@ -75,11 +87,15 @@ function byTable(engine: Database): Database {
 }
 
 describe.skipIf(!LIVE)('an opening session reads the catalogue once a binding', () => {
-  it.each(['postgres', 'clickhouse'] as const)('in as many statements for one group as for twenty (%s)', async (dialect) => {
+  it.each([
+    ['postgres', false], ['clickhouse', false], ['postgres', true], ['clickhouse', true],
+  ] as const)('in as many statements for one group as for twenty (%s, indexes: %s)', async (dialect, indexed) => {
+    // With an index declared on every table too: ClickHouse reads its data-skipping indexes once a
+    // read of the catalogue, not once a layout.
     await fixture(dialect, async (engine) => {
       const counts: Record<number, number> = {}
       for (const groups of [1, 4, 20]) {
-        const { model, placement } = placed(dialect, groups, `n${groups}`)
+        const { model, placement } = placed(dialect, groups, `n${groups}`, indexed)
         await prepareSchema(model, placement, { e: engine }, { projectId: PROJECT })
         const [, sent] = await counted(engine, async () => {
           await (await Session.open(model, placement, { e: engine }, { projectId: PROJECT })).close()
@@ -136,6 +152,123 @@ describe.skipIf(!LIVE)('an opening session reads the catalogue once a binding', 
       const [state, sent] = await counted(engine, () => engine.writeFence('s_t_g000', { projectId: PROJECT }).state())
       expect(state.complete).toBe(true)
       expect(sent.length).toBeGreaterThan(0)
+    })
+  }, 300_000)
+
+  it.each(['postgres', 'clickhouse'] as const)('a proxy, a subclass and a method replaced are checked through their own (%s)', async (dialect) => {
+    // Only an adapter of the library's own, as it is, reads its catalogue: each of these is checked
+    // through its own `validateSchema`, as before; the adapter as it is opens, the control.
+    await fixture(dialect, async (engine) => {
+      const { model, placement } = placed(dialect, 2, 'w')
+      await prepareSchema(model, placement, { e: engine }, { projectId: PROJECT })
+      const refusing = async (): Promise<never> => { throw new Error("the client's own check") }
+      const proxy = new Proxy(engine, {
+        get: (target, name) => (name === 'validateSchema' ? refusing : Reflect.get(target, name)),
+      })
+      await expect(Session.open(model, placement, { e: proxy }, { projectId: PROJECT }))
+        .rejects.toThrow("the client's own check")
+      const original = Object.getPrototypeOf(engine) as object
+      const Base = (dialect === 'postgres' ? PostgresEngine : ClickHouseEngine) as unknown as new (...args: never[]) => object
+      class Checked extends Base {
+        validateSchema(): Promise<never> { return refusing() }
+      }
+      Object.setPrototypeOf(engine, Checked.prototype)
+      try {
+        await expect(Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+          .rejects.toThrow("the client's own check")
+      } finally {
+        Object.setPrototypeOf(engine, original)
+      }
+      ;(engine as unknown as Record<string, unknown>)['validateSchema'] = refusing
+      try {
+        await expect(Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+          .rejects.toThrow("the client's own check")
+      } finally {
+        delete (engine as unknown as Record<string, unknown>)['validateSchema']
+      }
+      await (await Session.open(model, placement, { e: engine }, { projectId: PROJECT })).close()
+    })
+  }, 300_000)
+
+  it("a name the server cannot take leaves the first refusal to the group before it (postgres)", async () => {
+    // PostgreSQL takes no NUL in text, and a map may name a table with one: only the server refuses
+    // it. The read of the catalogue names every table of the binding at once and cannot be made, so
+    // the check goes table by table, and group A, whose generation is not the one provisioned, is
+    // refused before group B's name is sent, as it was.
+    await fixture('postgres', async (engine) => {
+      const model = buildModel(['A', 'B'].map((name) =>
+        entity(name, { fields: { id: T.int64, value: T.int32 }, key: ['id'] })))
+      const shape = { id: 'bigint', value: 'integer' }
+      const map = (tables: Record<string, string>, epochs: Record<string, number>) => loadMap({
+        contract: 4, project_id: PROJECT, model_version: model.version, map_version: 1,
+        groups: Object.fromEntries(['A', 'B'].map((name) => [name, {
+          write_epoch: epochs[name],
+          source: { engine: 'e', id: `${name}@source`,
+            layout: { tables: { [name]: tables[name] }, columns: { [name]: shape } } },
+        }])),
+      }, { model })
+      await prepareSchema(model, map({ A: 'nul_a', B: 'nul_b' }, { A: 1, B: 1 }), { e: engine }, { projectId: PROJECT })
+      const opening = map({ A: 'nul_a', B: 'nul_b\u0000x' }, { A: 2, B: 1 })
+      const refusal = async (engines: Record<string, Database>): Promise<string> => {
+        try {
+          await Session.open(model, opening, engines, { projectId: PROJECT })
+        } catch (error) {
+          return (error as Error).message
+        }
+        throw new Error('the session opened')
+      }
+      const byCatalogue = await refusal({ e: engine })
+      expect(byCatalogue).toBe(await refusal({ e: byTable(engine) }))
+      expect(byCatalogue.startsWith('the write generation for A is not active')).toBe(true)
+    })
+  }, 300_000)
+
+  it('a login whose answers are limited opens as it did (clickhouse)', async () => {
+    // A ClickHouse login whose profile caps the rows of an answer: every statement of the library
+    // makes that an error rather than a shorter answer (format contract §7o). The cap is above what
+    // connecting reads, and below the read of the catalogue, which answers a row a column of every
+    // table of the binding at once; so the check goes table by table, where no statement answers
+    // more than a table's columns, and the session opens as it did.
+    await withRoles('clickhouse', async (roles) => {
+      const settings = await roles.statement('SELECT count() AS n FROM system.settings')
+      const cap = Number(settings[0]!['n']) + 100
+      const width = Math.floor(cap / 40) + 5 // 40 tables of `width` columns and the epoch's: over the cap
+      const names = Array.from({ length: 20 }, (_, n) => `G${String(n).padStart(3, '0')}`)
+      const fields = Object.fromEntries([['id', T.int64], ...Array.from({ length: width },
+        (_, n) => [`f${String(n).padStart(3, '0')}`, T.int32] as const)])
+      const model = buildModel(names.map((name) => entity(name, { fields, key: ['id'] })))
+      const columns = Object.fromEntries([['id', 'Int64'], ...Array.from({ length: width },
+        (_, n) => [`f${String(n).padStart(3, '0')}`, 'Int32'] as const)])
+      const material = (id: string, entityName: string, table: string) => ({
+        engine: 'e', id, layout: { tables: { [entityName]: table }, columns: { [entityName]: columns } },
+      })
+      const placement = loadMap({
+        contract: 4, project_id: PROJECT, model_version: model.version, map_version: 1,
+        groups: Object.fromEntries(names.map((name) => [name, {
+          write_epoch: 1,
+          source: material(`${name}@source`, name, `cap_t_${name.toLowerCase()}`),
+          derived: [{ ...material(`${name}@copy`, name, `cap_c_${name.toLowerCase()}`), lag_budget_ms: 60000 }],
+          also_write: [`${name}@copy`],
+        }])),
+      }, { model })
+      await prepareSchema(model, placement, { e: roles.operator }, { projectId: PROJECT })
+      for (const name of names) {
+        await roles.grant(`cap_t_${name.toLowerCase()}`)
+        await roles.grant(`cap_c_${name.toLowerCase()}`)
+      }
+      await roles.grant(WATERMARK_TABLE)
+      const user = decodeURIComponent(new URL(roles.runtimeDsn).username)
+      await roles.statement(`ALTER USER \`${user}\` SETTINGS max_result_rows = ${cap}`)
+      // The cap is in force for this login: the control.
+      await expect(roles.statement('SELECT name FROM system.columns WHERE database = currentDatabase()', true))
+        .rejects.toThrow(/396/)
+      const capped = new ClickHouseEngine(roles.runtimeDsn)
+      await capped.connect()
+      try {
+        await (await Session.open(model, placement, { e: capped }, { projectId: PROJECT })).close()
+      } finally {
+        await capped.close()
+      }
     })
   }, 300_000)
 })

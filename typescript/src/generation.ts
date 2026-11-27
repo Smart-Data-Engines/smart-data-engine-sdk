@@ -31,9 +31,10 @@ export interface Fencable {
 }
 
 /**
- * One read of the catalogue of a binding's tables, for an opening session's check (format contract
- * §7c): the schema check and each table's fence metadata, answered as the adapter's own checks
- * answer them, from rows read once. A value of one check, never kept by the adapter.
+ * One read of the catalogue of a binding's tables, for the check of a session's write generations
+ * (format contract §7c): the schema check and each table's fence metadata, answered as the
+ * adapter's own checks answer them, from rows read once. A value of one check, never kept by the
+ * adapter.
  */
 export interface Catalogue {
   validateSchema(
@@ -43,9 +44,38 @@ export interface Catalogue {
   fenceMetadata(table: string): Promise<FenceMetadata>
 }
 
-/** An adapter that reads the catalogue of many tables at once (`Catalogue`). Optional. */
+/**
+ * An adapter that reads the catalogue of many tables at once (`Catalogue`), or `null` when the read
+ * fails, and the check then reads table by table. Only this library's own adapters are asked, as
+ * they are: a class declares it with `READS_ITS_CATALOGUE` (see `catalogueReader`).
+ */
 export interface CatalogueReader {
-  catalogue(tables: readonly string[]): Promise<Catalogue>
+  catalogue(tables: readonly string[]): Promise<Catalogue | null>
+}
+
+/** A class's own declaration that it reads its catalogue: a static member a subclass does not own. */
+export const READS_ITS_CATALOGUE: unique symbol = Symbol('sde.readsItsCatalogue')
+
+/**
+ * The read of its catalogue an adapter offers the check of a session's write generations, or
+ * `null` to check it table by table. Only an adapter of this library's own, used as it is: its
+ * class owns `READS_ITS_CATALOGUE` (a subclass does not), and the session reaches that class's own
+ * `catalogue`, `validateSchema` and `writeFence`. A subclass, a wrapper - a Proxy whose trap
+ * answers with other methods too - and an adapter of the client's are checked table by table,
+ * through their own methods, as they were: a read of the catalogue would otherwise answer for a
+ * `validateSchema` it never called.
+ */
+function catalogueReader(engine: Engine): CatalogueReader | null {
+  const prototype: unknown = Object.getPrototypeOf(engine)
+  if (typeof prototype !== 'object' || prototype === null) return null
+  const owner = (prototype as { readonly constructor?: unknown }).constructor
+  if (typeof owner !== 'function' || !Object.hasOwn(owner, READS_ITS_CATALOGUE)) return null
+  const own = prototype as Readonly<Record<string, unknown>>
+  const reached = engine as unknown as Readonly<Record<string, unknown>>
+  for (const method of ['catalogue', 'validateSchema', 'writeFence']) {
+    if (typeof own[method] !== 'function' || reached[method] !== own[method]) return null
+  }
+  return engine as unknown as CatalogueReader
 }
 
 export function checkMapProject(placement: PlacementMap, projectId: string | undefined): string | undefined {
@@ -129,9 +159,11 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
   if (model.version !== placement.modelVersion) {
     throw new MigrationRefused('the generation-bearing map names another session model')
   }
-  // One read of the catalogue a binding, where its adapter offers one: every table of its groups
-  // with a write generation, read when the check first reaches the binding, so a refusal comes where
-  // it came when each table was read on its own. The read is a value of this call alone.
+  // One read of the catalogue a binding, where the binding is one of this library's own adapters
+  // (`catalogueReader`): every table of its groups with a write generation, read when the check
+  // first reaches the binding, so a refusal comes where it came when each table was read on its
+  // own. A read the adapter could not make is null, and the binding is checked table by table, as
+  // it was: whatever failed meets the check where it met it. The read is a value of this call alone.
   const fenced = new Map<string, Set<string>>()
   for (const spot of Object.values(placement.groups)) {
     if (spot.writeEpoch === undefined) continue
@@ -144,10 +176,8 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
   const catalogues = new Map<string, Catalogue | null>()
   const catalogueOf = async (name: string): Promise<Catalogue | null> => {
     if (!catalogues.has(name)) {
-      const reader = engines[name] as Engine & Partial<CatalogueReader>
-      catalogues.set(name, typeof reader?.catalogue === 'function'
-        ? await reader.catalogue([...(fenced.get(name) ?? [])].sort())
-        : null)
+      const reader = catalogueReader(engines[name] as Engine)
+      catalogues.set(name, reader === null ? null : await reader.catalogue([...(fenced.get(name) ?? [])].sort()))
     }
     return catalogues.get(name) ?? null
   }
@@ -177,8 +207,8 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
         ? engine.validateSchema(material.layout, { keys })
         : catalogue.validateSchema(material.layout, { keys }))) ?? []))
       for (const table of Object.values(material.layout.tables).sort()) {
-        // The fence is made either way: it refuses a name it cannot fence (the library's own
-        // tables) before any read, and the catalogue stands in only for its reads.
+        // The fence is made either way, so what its constructor refuses is refused where it was;
+        // the catalogue stands in for the fence's own reads alone.
         const fence = engine.writeFence(table, { projectId: project })
         const state = catalogue === null
           ? await fence.state()

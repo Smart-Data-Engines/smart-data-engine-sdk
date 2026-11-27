@@ -25,7 +25,7 @@ from typing import Any
 
 from .._usage import UsageGate, guarded
 from ..bulk import batch_columns
-from ..errors import EngineError, MigrationRefused, SdeError
+from ..errors import EngineError, MigrationRefused, ResourceBusy, ResourceClosed
 from ..explain import (
     Cost,
     QueryPlan,
@@ -159,6 +159,7 @@ class PostgresEngine:
     """A thin adapter over psycopg. Deliberately thin: it executes decisions, it makes none."""
 
     dialect = "postgres"
+    _READS_ITS_CATALOGUE = True  # this class's own `catalogue` (sde.generation._catalogue_reader)
 
     def __init__(self, dsn: str) -> None:
         try:
@@ -444,23 +445,25 @@ class PostgresEngine:
                     raise EngineError(f"schema statement failed: {statement}: {exc}") from exc
 
     @guarded
-    def catalogue(self, tables: Sequence[str]) -> PostgresCatalogue:
-        """One read of the catalogue for ``tables``: what an opening session checks of each - its
-        columns, its indexes, its write fence - in five statements whatever their number, where a
-        check by table sent five a table. Each name is resolved as the check by table resolves it:
-        a fence through the search path, the schema in ``current_schema()``. A value the check
-        holds for one call and this adapter never keeps: any other read here asks the engine
-        again."""
+    def catalogue(self, tables: Sequence[str]) -> PostgresCatalogue | None:
+        """One read of the catalogue for ``tables``, for the check of a session's write
+        generations (format contract §7c): what it checks of each - its columns, its indexes, its
+        write fence - in five statements whatever their number, where a check by table sent five
+        a table. Each name is resolved as the check by table resolves it: a fence through the
+        search path, the schema in ``current_schema()``. A value the check holds for one call and
+        this adapter never keeps: any other read here asks the engine again.
+
+        None when the read fails - a name the server cannot take as text, say - and the check then
+        reads table by table, so the failure meets it where it met it. The usage gate's refusals
+        are raised."""
         names = sorted(set(tables))
         quoted = {_quote(name): name for name in names}
         try:
             return self._catalogue(names, quoted)
-        except SdeError:
+        except (ResourceBusy, ResourceClosed):
             raise
-        except Exception as exc:
-            raise EngineError(
-                f"the catalogue of {len(names)} table(s) could not be read: {exc}"
-            ) from exc
+        except Exception:
+            return None
 
     def _catalogue(self, names: list[str], quoted: dict[str, str]) -> PostgresCatalogue:
         with self._cx.cursor() as cur:

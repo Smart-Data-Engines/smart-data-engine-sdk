@@ -1,4 +1,4 @@
-import { EPOCH_COLUMN, type Catalogue } from '../generation.js'
+import { EPOCH_COLUMN, READS_ITS_CATALOGUE, type Catalogue } from '../generation.js'
 import { emit } from '../events.js'
 import type { EventSink } from '../events.js'
 import { UsageGate } from '../_usage.js'
@@ -53,7 +53,7 @@ import { parseDsn, verifiedTls, type ConnectionParameters } from './_clickhouse-
 import { compareCodePoints } from '../canonical.js'
 import { batchColumns } from '../bulk.js'
 import { readRow, readSql, summarySql, type ReadColumn, type ReadPlan } from '../query.js'
-import { EngineError, MigrationRefused, SdeError } from '../errors.js'
+import { EngineError, MigrationRefused, ResourceBusy, ResourceClosed } from '../errors.js'
 import { copyRefusal, ownedCopyMarker } from '../ownership.js'
 import type { TableFacts } from '../table-marks.js'
 
@@ -273,6 +273,8 @@ function outbound(value: unknown): unknown {
 }
 
 export class ClickHouseEngine {
+  /** This class's own `catalogue`, which the check of a session's generations takes (`catalogueReader`). */
+  static readonly [READS_ITS_CATALOGUE] = true
   readonly dialect = 'clickhouse'
   private readonly usage = new UsageGate()
   private readonly target: ConnectionParameters
@@ -528,16 +530,22 @@ export class ClickHouseEngine {
   }
 
   /**
-   * One read of the catalogue for `tables` (format contract §7c): what an opening session checks of
-   * each - its columns, its sort and partition keys, its write fence - in three statements whatever
-   * their number, where a check by table sent five a table. The rows are the same rows the checks
-   * by table read and go through the same interpretation (`verifySchema`, `physicalFindings`,
-   * `clickhouseFenceMetadata`), so the answers and the refusals are theirs. A value the check holds
+   * One read of the catalogue for `tables`, for the check of a session's write generations (format
+   * contract §7c): what that check reads of each - its columns, its sort and partition keys, its
+   * write fence - in three statements whatever their number, where a check by table sent five a
+   * table. The rows are the same rows the checks by table read and go through the same
+   * interpretation (`verifySchema`, `physicalFindings`, `clickhouseFenceMetadata`), so the answers
+   * and the refusals are theirs. A value the check holds
    * for one call and this adapter never keeps: any other read here asks the engine again, and so
    * does the read of a table the catalogue was not asked for.
+   *
+   * `null` when the read fails - a login whose profile limits the rows of an answer, a table whose
+   * definition `formatQuery` cannot parse - and the check then reads table by table, so the failure
+   * meets it where it met it. The usage gate's refusals are thrown.
    */
-  async catalogue(tables: readonly string[]): Promise<Catalogue> {
+  async catalogue(tables: readonly string[]): Promise<Catalogue | null> {
     const read = await this.readCatalogue(tables)
+    if (read === null) return null
     return {
       validateSchema: (layout, options = {}) => this.usage.operation(async () => {
         await this.verifySchema(layout, read)
@@ -552,7 +560,7 @@ export class ClickHouseEngine {
     }
   }
 
-  private async readCatalogue(tables: readonly string[]): Promise<CatalogueRows> {
+  private async readCatalogue(tables: readonly string[]): Promise<CatalogueRows | null> {
     const names = [...new Set(tables)].sort(compareCodePoints)
     return this.usage.operation(async () => {
       try {
@@ -579,11 +587,11 @@ export class ClickHouseEngine {
           database,
           tables: new Map(described.map((row) => [String(row['name']), row])),
           columns: byTable,
+          indices: {},
         }
       } catch (error) {
-        if (error instanceof SdeError) throw error
-        const detail = error instanceof Error ? error.message : String(error)
-        throw new EngineError(`the catalogue of ${names.length} table(s) could not be read: ${detail}`)
+        if (error instanceof ResourceBusy || error instanceof ResourceClosed) throw error
+        return null
       }
     })
   }
@@ -760,10 +768,12 @@ export class ClickHouseEngine {
     if (indexed.length > 0) {
       let rows: Row[] = []
       try {
-        rows = await this.query(
-          'SELECT table, name, type_full, expr, granularity FROM system.data_skipping_indices ' +
-            `WHERE database = currentDatabase() AND table IN (${indexed.map(literal).join(', ')})`,
-        )
+        rows = read !== undefined && indexed.every((table) => read.names.has(table))
+          ? (await this.skippingIndices(read)).filter((row) => indexed.includes(String(row['table'])))
+          : await this.query(
+            'SELECT table, name, type_full, expr, granularity FROM system.data_skipping_indices ' +
+              `WHERE database = currentDatabase() AND table IN (${indexed.map(literal).join(', ')})`,
+          )
       } catch (error) {
         if ((error as { clickhouseCode?: number }).clickhouseCode !== 497) throw error
         unreadable =
@@ -850,6 +860,29 @@ export class ClickHouseEngine {
       }
     }
     return findings
+  }
+
+  /**
+   * The data-skipping indexes of every table of a read, read the first time a layout that declares
+   * one asks: once a read, where a check by table read them once a layout. What the statement threw
+   * - code 497 for a login without the grant - is thrown to each layout that asks, as each statement
+   * of a check by table threw it.
+   */
+  private async skippingIndices(read: CatalogueRows): Promise<Row[]> {
+    if (read.indices.answer === undefined) {
+      try {
+        read.indices.answer = {
+          rows: await this.query(
+            'SELECT table, name, type_full, expr, granularity FROM system.data_skipping_indices ' +
+              `WHERE database = currentDatabase() AND has([${[...read.names].map(literal).join(', ')}], table)`,
+          ),
+        }
+      } catch (error) {
+        read.indices.answer = { error }
+      }
+    }
+    if ('error' in read.indices.answer) throw read.indices.answer.error
+    return read.indices.answer.rows
   }
 
   private async verifySchema(layout: PhysicalLayout, read?: CatalogueRows): Promise<void> {
@@ -1373,5 +1406,7 @@ interface CatalogueRows {
   readonly tables: ReadonlyMap<string, Row>
   /** `table, name, type, default_kind, default_expression` of each column, by table. */
   readonly columns: ReadonlyMap<string, readonly Row[]>
+  /** `system.data_skipping_indices` of every table, once a layout that declares one asks. */
+  readonly indices: { answer?: { readonly rows: Row[] } | { readonly error: unknown } }
 }
 

@@ -415,9 +415,14 @@ std::unique_ptr<Catalogue> PostgresEngine::catalogue(const std::vector<std::stri
     for (int row = 0; row < columns.rows(); ++row) rows.columns.push_back(column_row(columns, row));
     const Result indexes = connection.execute(std::string(kIndexesInSchema), {in_schema});
     for (int row = 0; row < indexes.rows(); ++row) rows.indexes.push_back(index_row(indexes, row));
-  } catch (const ServerError& error) {
-    throw EngineError("the catalogue of " + std::to_string(names.size()) +
-                      " table(s) could not be read: " + explain(error.what()));
+  } catch (const ResourceBusy&) {
+    throw;
+  } catch (const ResourceClosed&) {
+    throw;
+  } catch (const std::exception&) {
+    // A name the server cannot take as text, say: the check reads table by table instead, and the
+    // failure meets it where it met it.
+    return nullptr;
   }
   return std::make_unique<detail::postgres::CatalogueRead>(*this, std::move(rows));
 }

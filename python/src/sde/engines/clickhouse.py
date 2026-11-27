@@ -58,7 +58,7 @@ import ssl
 import stat
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from importlib.metadata import version
 from types import MappingProxyType
 from typing import Any, Final, cast
@@ -66,7 +66,7 @@ from urllib.parse import parse_qsl, urlencode
 
 from .._usage import UsageGate, guarded
 from ..bulk import batch_columns
-from ..errors import EngineError, MigrationRefused, SdeError
+from ..errors import EngineError, MigrationRefused, ResourceBusy, ResourceClosed
 from ..explain import (
     Cost,
     QueryPlan,
@@ -488,6 +488,7 @@ class ClickHouseEngine:
     """A thin adapter over clickhouse-connect. Executes decisions, makes none."""
 
     dialect = "clickhouse"
+    _READS_ITS_CATALOGUE = True  # this class's own `catalogue` (sde.generation._catalogue_reader)
 
     def __init__(self, dsn: str) -> None:
         self._connection = parse_dsn(dsn)
@@ -724,11 +725,16 @@ class ClickHouseEngine:
         return () if keys is None else self._physical_findings(layout, keys)
 
     @guarded
-    def catalogue(self, tables: Sequence[str]) -> ClickHouseCatalogue:
-        """One read of the catalogue for ``tables``: what an opening session checks of each - its
-        columns, its sort and partition keys, its write fence - in three statements whatever their
-        number, where a check by table sent five a table. A value the check holds for one call and
-        this adapter never keeps: any other read here asks the engine again."""
+    def catalogue(self, tables: Sequence[str]) -> ClickHouseCatalogue | None:
+        """One read of the catalogue for ``tables``, for the check of a session's write
+        generations (format contract §7c): what it checks of each - its columns, its sort and
+        partition keys, its write fence - in three statements whatever their number, where a check
+        by table sent five a table. A value the check holds for one call and this adapter never
+        keeps: any other read here asks the engine again.
+
+        None when the read fails - a login whose profile limits the rows of an answer, a table
+        whose definition ``formatQuery`` cannot parse - and the check then reads table by table, so
+        the failure meets it where it met it. The usage gate's refusals are raised."""
         names = sorted(set(tables))
         try:
             database = self._cx.query(
@@ -745,12 +751,10 @@ class ClickHouseEngine:
                 "WHERE database = currentDatabase() AND has({names:Array(String)}, table)",
                 parameters={"names": names},
             ).result_rows
-        except SdeError:
+        except (ResourceBusy, ResourceClosed):
             raise
-        except Exception as exc:
-            raise EngineError(
-                f"the catalogue of {len(names)} table(s) could not be read: {exc}"
-            ) from exc
+        except Exception:
+            return None
         by_table: dict[str, list[tuple[str, str, str, str]]] = {}
         for table, name, kind, default_kind, default_expression in columns:
             by_table.setdefault(str(table), []).append(
@@ -802,12 +806,17 @@ class ClickHouseEngine:
         # fail to start after an upgrade, for a check about performance.
         if indexed:
             try:
-                index_rows = self._cx.query(
-                    "SELECT table, name, type_full, expr, granularity "
-                    "FROM system.data_skipping_indices "
-                    "WHERE database = currentDatabase() AND table IN %(tables)s",
-                    parameters={"tables": indexed},
-                ).result_rows
+                if catalogue is not None and catalogue.names >= set(indexed):
+                    index_rows: Sequence[Any] = [
+                        row for row in catalogue.skipping_indices() if row[0] in indexed
+                    ]
+                else:
+                    index_rows = self._cx.query(
+                        "SELECT table, name, type_full, expr, granularity "
+                        "FROM system.data_skipping_indices "
+                        "WHERE database = currentDatabase() AND table IN %(tables)s",
+                        parameters={"tables": indexed},
+                    ).result_rows
             except Exception as exc:
                 if getattr(exc, "code", None) != 497:
                     raise
@@ -1725,6 +1734,29 @@ class ClickHouseCatalogue:
     """By name: ``uuid, engine, create_table_query, sorting_key, partition_key``."""
     columns: Mapping[str, Sequence[tuple[str, str, str, str]]]
     """By table: ``name, type, default_kind, default_expression`` of each column."""
+    indices: dict[str, Any] = field(default_factory=dict, compare=False)
+    """``system.data_skipping_indices`` of every table of the read, once a layout that declares
+    an index asks (`skipping_indices`): its rows, or what reading them raised."""
+
+    def skipping_indices(self) -> Sequence[tuple[Any, ...]]:
+        """The data-skipping indexes of every table of this read, read the first time a layout
+        that declares one asks: once a read, where a check by table read them once a layout. What
+        the statement raised - code 497 for a login without the grant - is raised to each layout
+        that asks, as each statement of a check by table raised it."""
+        if not self.indices:
+            try:
+                self.indices["rows"] = self.engine._cx.query(
+                    "SELECT table, name, type_full, expr, granularity "
+                    "FROM system.data_skipping_indices "
+                    "WHERE database = currentDatabase() AND has({names:Array(String)}, table)",
+                    parameters={"names": sorted(self.names)},
+                ).result_rows
+            except Exception as exc:
+                self.indices["error"] = exc
+        if "error" in self.indices:
+            raise self.indices["error"]
+        rows: Sequence[tuple[Any, ...]] = self.indices["rows"]
+        return rows
 
     def validate_schema(
         self, layout: PhysicalLayout, *, keys: Mapping[str, Sequence[str]] | None = None

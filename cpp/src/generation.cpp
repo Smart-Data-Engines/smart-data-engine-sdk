@@ -82,9 +82,12 @@ std::vector<PhysicalFinding> validate_generations(const Model& model,
   if (model.version() != placement.model_version()) {
     throw MigrationRefused("the generation-bearing map names another session model");
   }
-  // One read of the catalogue a binding, where its adapter offers one: every table of its groups
-  // with a write generation, read when the check first reaches the binding, so a refusal comes
-  // where it came when each table was read on its own. The read is a value of this call alone.
+  // One read of the catalogue a binding, where one object offers it and answers the schema check
+  // and the fences too: every table of its groups with a write generation, read when the check
+  // first reaches the binding, so a refusal comes where it came when each table was read on its
+  // own. A wrapper that answers `schema` or `fences` itself is checked through them, table by
+  // table; so is a binding whose read failed (null), and the failure meets the check where it met
+  // it. The read is a value of this call alone.
   std::map<std::string, std::set<std::string>> fenced;
   for (const auto& [name, spot] : placement.groups()) {
     if (!spot.write_epoch) continue;
@@ -96,9 +99,13 @@ std::vector<PhysicalFinding> validate_generations(const Model& model,
   const auto catalogue_of = [&](const std::string& engine_name) -> Catalogue* {
     const auto [at, fresh] = catalogues.try_emplace(engine_name);
     if (fresh) {
-      if (CatalogueReader* reader = engines.at(engine_name)->capabilities().catalogue) {
+      const Capabilities offered = engines.at(engine_name)->capabilities();
+      const void* reader = dynamic_cast<const void*>(offered.catalogue);
+      if (reader != nullptr && reader == dynamic_cast<const void*>(offered.schema) &&
+          reader == dynamic_cast<const void*>(offered.fences)) {
         const std::set<std::string>& names = fenced[engine_name];
-        at->second = reader->catalogue(std::vector<std::string>(names.begin(), names.end()));
+        at->second =
+            offered.catalogue->catalogue(std::vector<std::string>(names.begin(), names.end()));
       }
     }
     return at->second.get();
@@ -125,8 +132,8 @@ std::vector<PhysicalFinding> validate_generations(const Model& model,
         throw MigrationRefused("engine " + material->engine +
                                " does not implement write generations");
       }
-      Catalogue* catalogue = catalogue_of(material->engine);
       const Keys keys = keys_of(model, material->layout);
+      Catalogue* catalogue = catalogue_of(material->engine);
       const std::vector<PhysicalFinding> found =
           catalogue != nullptr ? catalogue->validate_schema(material->layout, keys)
                                : offered.schema->validate_schema(material->layout, keys);
@@ -135,8 +142,8 @@ std::vector<PhysicalFinding> validate_generations(const Model& model,
       for (const auto& [entity, table] : material->layout.tables) tables.push_back(table);
       std::sort(tables.begin(), tables.end());
       for (const std::string& table : tables) {
-        // The fence is made either way: it refuses a name it cannot fence (the library's own
-        // tables) before any read, and the catalogue stands in only for its reads.
+        // The fence is made either way, so what its constructor refuses is refused where it was;
+        // the catalogue stands in for the fence's own reads alone.
         WriteFence fence = fences->write_fence(table, local_project);
         const FenceState state = catalogue != nullptr
                                      ? checked_fence_state(catalogue->fence_metadata(table),

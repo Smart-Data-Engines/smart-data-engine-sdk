@@ -3,7 +3,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <exception>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -149,6 +151,10 @@ struct CatalogueRows {
   std::map<std::string, std::vector<Value>> tables;
   /// `name, type, default_kind, default_expression` of each column.
   std::map<std::string, std::vector<std::vector<Value>>> columns;
+  /// `system.data_skipping_indices` of every table, once a layout that declares one asks: its
+  /// rows, or what reading them threw, thrown again to each layout that asks.
+  mutable std::optional<std::vector<std::vector<Value>>> indices;
+  mutable std::exception_ptr indices_failure;
 
   /// Whether the read holds every one of `wanted`: a check of others reads the engine.
   [[nodiscard]] bool holds(const std::vector<std::string>& wanted) const {
@@ -388,11 +394,15 @@ std::unique_ptr<Catalogue> ClickHouseEngine::catalogue(const std::vector<std::st
         rows.columns[table].push_back(std::vector<Value>(row.begin() + 1, row.end()));
       }
     }
-  } catch (const SdeError&) {
+  } catch (const ResourceBusy&) {
     throw;
-  } catch (const std::exception& error) {
-    throw EngineError("the catalogue of " + std::to_string(rows.names.size()) +
-                      " table(s) could not be read: " + failure(error));
+  } catch (const ResourceClosed&) {
+    throw;
+  } catch (const std::exception&) {
+    // A login whose profile limits the rows of an answer, a table whose definition formatQuery
+    // cannot parse: the check reads table by table instead, and the failure meets it where it met
+    // it.
+    return nullptr;
   }
   return std::make_unique<detail::clickhouse::CatalogueRead>(*this, std::move(rows));
 }
@@ -557,11 +567,30 @@ std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(
   if (!indexed.empty()) {
     std::vector<std::vector<Value>> rows;
     try {
-      rows = answer("SELECT table, name, type_full, expr, granularity "
-                    "FROM system.data_skipping_indices "
-                    "WHERE database = currentDatabase() AND table IN " +
-                    array_literal(indexed))
-                 .rows;
+      if (read != nullptr && read->holds(indexed)) {
+        // Once a read, where a check by table read them once a layout.
+        if (!read->indices && !read->indices_failure) {
+          try {
+            read->indices = answer("SELECT table, name, type_full, expr, granularity "
+                                   "FROM system.data_skipping_indices "
+                                   "WHERE database = currentDatabase() AND table IN " +
+                                   array_literal(std::vector<std::string>(read->names.begin(), read->names.end())))
+                                .rows;
+          } catch (...) {
+            read->indices_failure = std::current_exception();
+          }
+        }
+        if (read->indices_failure) std::rethrow_exception(read->indices_failure);
+        for (const std::vector<Value>& row : *read->indices) {
+          if (std::binary_search(indexed.begin(), indexed.end(), text_at(row, 0))) rows.push_back(row);
+        }
+      } else {
+        rows = answer("SELECT table, name, type_full, expr, granularity "
+                      "FROM system.data_skipping_indices "
+                      "WHERE database = currentDatabase() AND table IN " +
+                      array_literal(indexed))
+                   .rows;
+      }
     } catch (const ServerError& error) {
       if (error.code() != 497) throw;
       // Unverified, not matching: a session reports it, a person provisioning refuses on it.
