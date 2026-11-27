@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,6 +30,7 @@
 namespace sde {
 
 class WriteFence;
+struct FenceMetadata;
 
 /// Each entity's key, in declared order.
 using Keys = std::map<std::string, std::vector<std::string>>;
@@ -160,6 +162,29 @@ class ReadsTableFacts {
   virtual std::map<std::string, TableFacts> table_facts(const std::vector<std::string>& tables) = 0;
 };
 
+/// One read of the catalogue of many tables, for the check of a session's write generations when it
+/// opens (format contract section 7c): the schema check and each table's fence metadata, answered as
+/// the adapter's own checks answer them - the same findings, the same refusals - from rows read
+/// once. A value of one check, which the adapter never keeps: a table it was not asked for is read
+/// from the engine.
+class Catalogue {
+ public:
+  virtual ~Catalogue() = default;
+  /// What the adapter's `SchemaValidator::validate_schema` answers for `layout`.
+  virtual std::vector<PhysicalFinding> validate_schema(const PhysicalLayout& layout,
+                                                       const Keys& keys) = 0;
+  /// What the table's fence backend answers (`FenceBackend::metadata`).
+  virtual FenceMetadata fence_metadata(const std::string& table) = 0;
+};
+
+/// An adapter that reads the catalogue of many tables at once, in a number of statements that does
+/// not depend on theirs. Optional: one without it is checked table by table.
+class CatalogueReader {
+ public:
+  virtual ~CatalogueReader() = default;
+  virtual std::unique_ptr<Catalogue> catalogue(const std::vector<std::string>& tables) = 0;
+};
+
 /// Each named table's total and secondary-index bytes, from the engine's catalogue. A table it does
 /// not report is absent from the answer.
 class StorageMeasurable {
@@ -249,6 +274,7 @@ struct Capabilities {
   SchemaValidator* schema = nullptr;
   MarksCopies* copies = nullptr;
   ReadsTableFacts* facts = nullptr;
+  CatalogueReader* catalogue = nullptr;
   StorageMeasurable* storage = nullptr;
   TemporalBounded* temporal = nullptr;
   BookWritable* books = nullptr;

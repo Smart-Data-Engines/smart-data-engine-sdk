@@ -1,6 +1,8 @@
 #include "generation.hpp"
 
 #include <algorithm>
+#include <memory>
+#include <set>
 #include <string>
 
 #include "sde/errors.hpp"
@@ -80,6 +82,27 @@ std::vector<PhysicalFinding> validate_generations(const Model& model,
   if (model.version() != placement.model_version()) {
     throw MigrationRefused("the generation-bearing map names another session model");
   }
+  // One read of the catalogue a binding, where its adapter offers one: every table of its groups
+  // with a write generation, read when the check first reaches the binding, so a refusal comes
+  // where it came when each table was read on its own. The read is a value of this call alone.
+  std::map<std::string, std::set<std::string>> fenced;
+  for (const auto& [name, spot] : placement.groups()) {
+    if (!spot.write_epoch) continue;
+    for (const Materialization* material : spot.all()) {
+      for (const auto& [entity, table] : material->layout.tables) fenced[material->engine].insert(table);
+    }
+  }
+  std::map<std::string, std::unique_ptr<Catalogue>> catalogues;
+  const auto catalogue_of = [&](const std::string& engine_name) -> Catalogue* {
+    const auto [at, fresh] = catalogues.try_emplace(engine_name);
+    if (fresh) {
+      if (CatalogueReader* reader = engines.at(engine_name)->capabilities().catalogue) {
+        const std::set<std::string>& names = fenced[engine_name];
+        at->second = reader->catalogue(std::vector<std::string>(names.begin(), names.end()));
+      }
+    }
+    return at->second.get();
+  };
   for (const auto& [name, spot] : placement.groups()) {
     if (!spot.write_epoch) {
       // Contract 6: a group with no write generation, on an engine that cannot fence. The map
@@ -102,14 +125,23 @@ std::vector<PhysicalFinding> validate_generations(const Model& model,
         throw MigrationRefused("engine " + material->engine +
                                " does not implement write generations");
       }
+      Catalogue* catalogue = catalogue_of(material->engine);
+      const Keys keys = keys_of(model, material->layout);
       const std::vector<PhysicalFinding> found =
-          offered.schema->validate_schema(material->layout, keys_of(model, material->layout));
+          catalogue != nullptr ? catalogue->validate_schema(material->layout, keys)
+                               : offered.schema->validate_schema(material->layout, keys);
       findings.insert(findings.end(), found.begin(), found.end());
       std::vector<std::string> tables;
       for (const auto& [entity, table] : material->layout.tables) tables.push_back(table);
       std::sort(tables.begin(), tables.end());
       for (const std::string& table : tables) {
-        const FenceState state = fences->write_fence(table, local_project).state();
+        // The fence is made either way: it refuses a name it cannot fence (the library's own
+        // tables) before any read, and the catalogue stands in only for its reads.
+        WriteFence fence = fences->write_fence(table, local_project);
+        const FenceState state = catalogue != nullptr
+                                     ? checked_fence_state(catalogue->fence_metadata(table),
+                                                           local_project)
+                                     : fence.state();
         if (!state.complete() || state.epoch() != spot.write_epoch) {
           throw MigrationRefused("the write generation for " + name + " is not active in " +
                                  material->engine +

@@ -4,7 +4,10 @@
 /// `NOT VALID`, a bigint generation column, and a drain that takes the table's lock, so returning
 /// from it proves every writer holding a conflicting lock has finished.
 
+#include <map>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "sde/write_fence.hpp"
 
@@ -13,6 +16,34 @@ class PostgresEngine;
 }  // namespace sde
 
 namespace sde::detail::postgres {
+
+/// A table's relation as the catalogue reports it: `c.oid::text`, `c.relkind`, and whether it
+/// inherits or is inherited from.
+struct Relation {
+  std::string identity;
+  std::string kind;
+  bool inherits = false;
+};
+
+/// The reserved write-epoch column as the catalogue reports it: whether it is a `bigint`, whether
+/// it is `NOT NULL`, its `attgenerated`, and its default when it has one.
+struct EpochColumn {
+  bool typed = false;
+  bool required = false;
+  std::string generated;
+  std::optional<std::string> expression;
+};
+
+/// An ordinary table without inheritance: the one relation whose column and constraints a fence
+/// reads, and the only one `fence_metadata` takes.
+[[nodiscard]] bool fenceable(const std::optional<Relation>& relation) noexcept;
+
+/// A table's fence metadata from what the catalogue says of it: refused when there is no relation
+/// (`EngineError`) or it is not an ordinary table (`MigrationRefused`). Shared by `Fences::metadata`
+/// and a catalogue read, so both answer and refuse alike.
+[[nodiscard]] FenceMetadata fence_metadata(const std::optional<Relation>& relation,
+                                           const std::vector<EpochColumn>& columns,
+                                           const std::map<std::string, std::string>& constraints);
 
 class Fences final : public FenceBackend {
  public:

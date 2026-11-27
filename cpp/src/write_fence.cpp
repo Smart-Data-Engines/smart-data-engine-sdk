@@ -290,9 +290,9 @@ WriteFence::WriteFence(FenceBackend& backend, std::string table, std::string pro
   }
 }
 
-FenceState WriteFence::state() {
-  FenceState state = fence_state(backend_->metadata(table_));
-  if (state.project_id && *state.project_id != project_id_) {
+FenceState checked_fence_state(const FenceMetadata& metadata, const std::string& project_id) {
+  FenceState state = fence_state(metadata);
+  if (state.project_id && *state.project_id != project_id) {
     throw MigrationRefused("the write fence belongs to another project");
   }
   if (state.column == ColumnState::conflict) {
@@ -300,6 +300,8 @@ FenceState WriteFence::state() {
   }
   return state;
 }
+
+FenceState WriteFence::state() { return checked_fence_state(backend_->metadata(table_), project_id_); }
 
 FenceState WriteFence::ready() {
   FenceState current = state();

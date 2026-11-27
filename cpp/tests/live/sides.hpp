@@ -39,6 +39,8 @@ class Side {
   /// The runtime login's adapter, which holds what `grant` gives it and nothing else.
   [[nodiscard]] virtual Engine& runtime() = 0;
   [[nodiscard]] virtual std::string runtime_dsn() const = 0;
+  /// The provisioning login's DSN, for an adapter of its own (behind a proxy, say).
+  [[nodiscard]] virtual std::string operator_dsn() const = 0;
   virtual void grant(const std::string& table) = 0;
   /// Fresh adapters on the same namespace, as an operator re-running a job has.
   virtual void reconnect() = 0;
@@ -61,6 +63,7 @@ class PostgresSide final : public Side {
   [[nodiscard]] Engine& engine() override { return *engine_; }
   [[nodiscard]] Engine& runtime() override { return *runtime_; }
   [[nodiscard]] std::string runtime_dsn() const override { return roles_.runtime_dsn(); }
+  [[nodiscard]] std::string operator_dsn() const override { return roles_.operator_dsn(); }
   void grant(const std::string& table) override { roles_.grant(table); }
   void reconnect() override {
     engine_ = std::make_unique<PostgresEngine>(roles_.operator_dsn());
@@ -93,6 +96,7 @@ class ClickHouseSide final : public Side {
   [[nodiscard]] Engine& engine() override { return *engine_; }
   [[nodiscard]] Engine& runtime() override { return *runtime_; }
   [[nodiscard]] std::string runtime_dsn() const override { return roles_.runtime_dsn(); }
+  [[nodiscard]] std::string operator_dsn() const override { return roles_.operator_dsn(); }
   void grant(const std::string& table) override { roles_.grant(table); }
   void reconnect() override {
     engine_ = std::make_unique<ClickHouseEngine>(roles_.operator_dsn());

@@ -39,7 +39,7 @@ import { UsageGate } from '../_usage.js'
 import { batchColumns } from '../bulk.js'
 import { readRow, readSql, summarySql, type ReadColumn, type ReadPlan } from '../query.js'
 import { compareCodePoints } from '../canonical.js'
-import { EngineError, MigrationRefused } from '../errors.js'
+import { EngineError, MigrationRefused, SdeError } from '../errors.js'
 import { copyRefusal, ownedCopyMarker } from '../ownership.js'
 import type { TableFacts } from '../table-marks.js'
 import { loopback } from './_transport.js'
@@ -527,7 +527,7 @@ export class PostgresEngine {
           },
         }
       } catch (error) {
-        if (error instanceof EngineError || error instanceof MigrationRefused) throw error
+        if (error instanceof SdeError) throw error
         throw new EngineError(`the catalogue of ${names.length} table(s) could not be read: ${message(error)}`)
       }
     })

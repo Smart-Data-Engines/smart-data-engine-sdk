@@ -117,13 +117,19 @@ std::vector<std::vector<Value>> Fences::table_rows(const std::string& table) {
       literal(table));
 }
 
-FenceMetadata Fences::metadata(const std::string& table) {
-  const std::vector<std::vector<Value>> database =
-      query("SELECT engine FROM system.databases WHERE name=currentDatabase()");
+bool fenceable(const std::vector<std::vector<Value>>& database,
+               const std::vector<std::vector<Value>>& rows) {
+  if (database.size() != 1 || text(database[0], 0) != "Atomic" || rows.size() != 1) return false;
+  const std::string kind = text(rows[0], 1);
+  return kind == "MergeTree" || kind == "ReplacingMergeTree";
+}
+
+FenceMetadata fence_metadata(const std::vector<std::vector<Value>>& database,
+                             const std::vector<std::vector<Value>>& rows,
+                             const std::vector<std::vector<Value>>& columns) {
   if (database.size() != 1 || text(database[0], 0) != "Atomic") {
     throw MigrationRefused("write fences require a local Atomic ClickHouse database");
   }
-  const std::vector<std::vector<Value>> rows = table_rows(table);
   if (rows.size() != 1) {
     throw EngineError("write-fence table does not exist or is detached; resume the same operation");
   }
@@ -131,10 +137,6 @@ FenceMetadata Fences::metadata(const std::string& table) {
   if (kind != "MergeTree" && kind != "ReplacingMergeTree") {
     throw MigrationRefused("write fences support local MergeTree and ReplacingMergeTree tables");
   }
-  const std::vector<std::vector<Value>> columns = query(
-      "SELECT type, default_kind, default_expression FROM system.columns "
-      "WHERE database=currentDatabase() AND table=" +
-      literal(table) + " AND name=" + literal(std::string(EPOCH_COLUMN)));
   const bool valid = columns.size() == 1 && text(columns[0], 0) == "Int64" &&
                      text(columns[0], 1) == "DEFAULT" && text(columns[0], 2) == "0";
   FenceMetadata out;
@@ -142,6 +144,23 @@ FenceMetadata Fences::metadata(const std::string& table) {
   out.column = valid ? ColumnState::valid : !columns.empty() ? ColumnState::conflict : ColumnState::absent;
   out.constraints = fence_constraints(text(rows[0], 2));
   return out;
+}
+
+FenceMetadata Fences::metadata(const std::string& table) {
+  // The same statements, in the same order, as before the interpretation was shared: none after
+  // the one that settles a refusal.
+  const std::vector<std::vector<Value>> database =
+      query("SELECT engine FROM system.databases WHERE name=currentDatabase()");
+  const bool atomic = database.size() == 1 && text(database[0], 0) == "Atomic";
+  const std::vector<std::vector<Value>> rows =
+      atomic ? table_rows(table) : std::vector<std::vector<Value>>{};
+  const std::vector<std::vector<Value>> columns =
+      fenceable(database, rows)
+          ? query("SELECT type, default_kind, default_expression FROM system.columns "
+                  "WHERE database=currentDatabase() AND table=" +
+                  literal(table) + " AND name=" + literal(std::string(EPOCH_COLUMN)))
+          : std::vector<std::vector<Value>>{};
+  return fence_metadata(database, rows, columns);
 }
 
 void Fences::add_column(const std::string& table) {

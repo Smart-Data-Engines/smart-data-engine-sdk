@@ -46,44 +46,73 @@ void Fences::idle() const {
   }
 }
 
+bool fenceable(const std::optional<Relation>& relation) noexcept {
+  return relation && relation->kind == "r" && !relation->inherits;
+}
+
+FenceMetadata fence_metadata(const std::optional<Relation>& relation,
+                             const std::vector<EpochColumn>& columns,
+                             const std::map<std::string, std::string>& constraints) {
+  if (!relation) throw EngineError("write-fence table does not exist");
+  if (!fenceable(relation)) {
+    throw MigrationRefused("write fences support ordinary PostgreSQL tables without inheritance");
+  }
+  FenceMetadata out;
+  out.identity = relation->identity;
+  if (columns.empty()) {
+    out.column = ColumnState::absent;
+  } else {
+    const EpochColumn& column = columns.front();
+    const bool valid = column.typed && column.required && column.generated.empty() &&
+                       column.expression &&
+                       (*column.expression == "0" || *column.expression == "'0'::bigint");
+    out.column = valid ? ColumnState::valid : ColumnState::conflict;
+  }
+  out.constraints = constraints;
+  return out;
+}
+
 FenceMetadata Fences::metadata(const std::string& table) {
   Connection& connection = engine_.cx();
   const std::string quoted = quote(table);
+  // The same statements, in the same order, as before the interpretation was shared: none after
+  // the one that settles a refusal.
   const Result relation = query(
       connection,
       "SELECT c.oid::text, c.relkind, EXISTS (SELECT 1 FROM pg_inherits i "
       "WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) FROM pg_class c "
       "WHERE c.oid=to_regclass($1)",
       {quoted});
-  if (relation.rows() != 1) throw EngineError("write-fence table does not exist");
-  if (relation.text(0, 1) != "r" || relation.text(0, 2) == "t") {
-    throw MigrationRefused("write fences support ordinary PostgreSQL tables without inheritance");
+  std::optional<Relation> found;
+  if (relation.rows() == 1) {
+    found = Relation{std::string(relation.text(0, 0)), std::string(relation.text(0, 1)),
+                     relation.text(0, 2) == "t"};
   }
-  FenceMetadata out;
-  out.identity = std::string(relation.text(0, 0));
-  const Result column = query(
-      connection,
-      "SELECT a.atttypid='bigint'::regtype, a.attnotnull, a.attgenerated, "
-      "pg_get_expr(d.adbin,d.adrelid) FROM pg_attribute a "
-      "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
-      "WHERE a.attrelid=to_regclass($1) AND a.attname=$2 AND NOT a.attisdropped",
-      {quoted, std::string(EPOCH_COLUMN)});
-  if (column.rows() == 0) {
-    out.column = ColumnState::absent;
-  } else {
-    const bool valid = column.text(0, 0) == "t" && column.text(0, 1) == "t" &&
-                       column.text(0, 2).empty() && !column.is_null(0, 3) &&
-                       (column.text(0, 3) == "0" || column.text(0, 3) == "'0'::bigint");
-    out.column = valid ? ColumnState::valid : ColumnState::conflict;
+  std::vector<EpochColumn> columns;
+  std::map<std::string, std::string> constraints;
+  if (fenceable(found)) {
+    const Result column = query(
+        connection,
+        "SELECT a.atttypid='bigint'::regtype, a.attnotnull, a.attgenerated, "
+        "pg_get_expr(d.adbin,d.adrelid) FROM pg_attribute a "
+        "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+        "WHERE a.attrelid=to_regclass($1) AND a.attname=$2 AND NOT a.attisdropped",
+        {quoted, std::string(EPOCH_COLUMN)});
+    for (int row = 0; row < column.rows(); ++row) {
+      columns.push_back(EpochColumn{
+          column.text(row, 0) == "t", column.text(row, 1) == "t", std::string(column.text(row, 2)),
+          column.is_null(row, 3) ? std::nullopt
+                                 : std::optional<std::string>(std::string(column.text(row, 3)))});
+    }
+    const Result rows = query(connection,
+                              "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                              "WHERE conrelid=to_regclass($1) AND contype='c'",
+                              {quoted});
+    for (int row = 0; row < rows.rows(); ++row) {
+      constraints[std::string(rows.text(row, 0))] = std::string(rows.text(row, 1));
+    }
   }
-  const Result constraints = query(connection,
-                                   "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
-                                   "WHERE conrelid=to_regclass($1) AND contype='c'",
-                                   {quoted});
-  for (int row = 0; row < constraints.rows(); ++row) {
-    out.constraints[std::string(constraints.text(row, 0))] = std::string(constraints.text(row, 1));
-  }
-  return out;
+  return fence_metadata(found, columns, constraints);
 }
 
 void Fences::add_column(const std::string& table) {

@@ -87,6 +87,12 @@ struct FenceState {
 /// projects, and bounds or holds without an owner.
 [[nodiscard]] FenceState fence_state(const FenceMetadata& metadata);
 
+/// `WriteFence::state`'s answer from a table's metadata: `fence_state`, and refused
+/// (`MigrationRefused`) when the fence belongs to another project or the reserved column has
+/// another definition. What a session's check reads from a catalogue read (`Catalogue`).
+[[nodiscard]] FenceState checked_fence_state(const FenceMetadata& metadata,
+                                             const std::string& project_id);
+
 /// A write epoch: a positive safe integer (1 to 2^53 - 1). `MigrationRefused` otherwise.
 std::int64_t check_epoch(std::int64_t epoch);
 

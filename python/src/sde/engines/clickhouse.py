@@ -66,7 +66,7 @@ from urllib.parse import parse_qsl, urlencode
 
 from .._usage import UsageGate, guarded
 from ..bulk import batch_columns
-from ..errors import EngineError, MigrationRefused
+from ..errors import EngineError, MigrationRefused, SdeError
 from ..explain import (
     Cost,
     QueryPlan,
@@ -745,6 +745,8 @@ class ClickHouseEngine:
                 "WHERE database = currentDatabase() AND has({names:Array(String)}, table)",
                 parameters={"names": names},
             ).result_rows
+        except SdeError:
+            raise
         except Exception as exc:
             raise EngineError(
                 f"the catalogue of {len(names)} table(s) could not be read: {exc}"

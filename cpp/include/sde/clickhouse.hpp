@@ -42,6 +42,8 @@ namespace detail::clickhouse {
 class Http;
 class Fences;
 struct Target;
+struct CatalogueRows;
+class CatalogueRead;
 }  // namespace detail::clickhouse
 
 struct ClickHouseOptions {
@@ -61,6 +63,7 @@ class ClickHouseEngine final : public Engine,
                                public SchemaValidator,
                                public MarksCopies,
                                public ReadsTableFacts,
+                               public CatalogueReader,
                                public StorageMeasurable,
                                public TemporalBounded {
  public:
@@ -141,6 +144,11 @@ class ClickHouseEngine final : public Engine,
   std::vector<PhysicalFinding> validate_schema(const PhysicalLayout& layout,
                                                const Keys& keys) override;
 
+  /// One read of the catalogue for `tables` (format contract section 7c): what a session's check
+  /// reads of each - its columns, its sort and partition keys, its write fence - in three
+  /// statements whatever their number. Never kept by this adapter.
+  std::unique_ptr<Catalogue> catalogue(const std::vector<std::string>& tables) override;
+
   // StorageMeasurable: needs SELECT on the system.parts columns this adapter reads; without the
   // grant a size is refused, and a session reports it as unknown.
   std::map<std::string, std::pair<std::int64_t, std::int64_t>> storage_sizes(
@@ -148,6 +156,7 @@ class ClickHouseEngine final : public Engine,
 
  private:
   friend class detail::clickhouse::Fences;
+  friend class detail::clickhouse::CatalogueRead;
   class Use;
 
   /// An answer's columns in the server's order, and its rows in that order.
@@ -167,8 +176,12 @@ class ClickHouseEngine final : public Engine,
   /// One INSERT of rows with these columns, as `FORMAT JSONEachRow`.
   void insert_rows(const std::string& table, const std::vector<std::string>& columns,
                    const std::vector<Row>& rows, std::string_view settings = {}) const;
-  void verify_schema(const PhysicalLayout& layout);
-  std::vector<PhysicalFinding> physical_findings(const PhysicalLayout& layout, const Keys& keys);
+  /// With `read`, from its rows where it holds every table the layout names.
+  void verify_schema(const PhysicalLayout& layout,
+                     const detail::clickhouse::CatalogueRows* read = nullptr);
+  std::vector<PhysicalFinding> physical_findings(
+      const PhysicalLayout& layout, const Keys& keys,
+      const detail::clickhouse::CatalogueRows* read = nullptr);
   void write_failed(const std::string& table, const std::exception& error) const;
 
   std::unique_ptr<detail::clickhouse::Target> target_;

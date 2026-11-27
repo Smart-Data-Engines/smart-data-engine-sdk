@@ -51,4 +51,18 @@ class Fences final : public FenceBackend {
 /// CHECK expression` line, the expression without its trailing comma.
 [[nodiscard]] std::map<std::string, std::string> fence_constraints(std::string_view statement);
 
+/// A table's fence metadata from what the catalogue says of it: the database's `engine`, the
+/// table's `toString(uuid), engine, formatQuery(create_table_query)` (one row, or none), and its
+/// write epoch column's `type, default_kind, default_expression`. Refused as `Fences::metadata`
+/// refuses: a database that is not Atomic, no table, a table of another engine. Shared by it and a
+/// catalogue read, so both answer and refuse alike.
+[[nodiscard]] FenceMetadata fence_metadata(const std::vector<std::vector<Value>>& database,
+                                           const std::vector<std::vector<Value>>& rows,
+                                           const std::vector<std::vector<Value>>& columns);
+
+/// Whether `metadata` reads the epoch column of a table with these rows: an Atomic database and one
+/// local MergeTree or ReplacingMergeTree table.
+[[nodiscard]] bool fenceable(const std::vector<std::vector<Value>>& database,
+                             const std::vector<std::vector<Value>>& rows);
+
 }  // namespace sde::detail::clickhouse

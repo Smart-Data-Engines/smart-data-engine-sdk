@@ -53,7 +53,7 @@ import { parseDsn, verifiedTls, type ConnectionParameters } from './_clickhouse-
 import { compareCodePoints } from '../canonical.js'
 import { batchColumns } from '../bulk.js'
 import { readRow, readSql, summarySql, type ReadColumn, type ReadPlan } from '../query.js'
-import { EngineError, MigrationRefused } from '../errors.js'
+import { EngineError, MigrationRefused, SdeError } from '../errors.js'
 import { copyRefusal, ownedCopyMarker } from '../ownership.js'
 import type { TableFacts } from '../table-marks.js'
 
@@ -581,7 +581,7 @@ export class ClickHouseEngine {
           columns: byTable,
         }
       } catch (error) {
-        if (error instanceof MigrationRefused) throw error
+        if (error instanceof SdeError) throw error
         const detail = error instanceof Error ? error.message : String(error)
         throw new EngineError(`the catalogue of ${names.length} table(s) could not be read: ${detail}`)
       }

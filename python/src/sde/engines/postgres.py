@@ -25,7 +25,7 @@ from typing import Any
 
 from .._usage import UsageGate, guarded
 from ..bulk import batch_columns
-from ..errors import EngineError, MigrationRefused
+from ..errors import EngineError, MigrationRefused, SdeError
 from ..explain import (
     Cost,
     QueryPlan,
@@ -455,7 +455,7 @@ class PostgresEngine:
         quoted = {_quote(name): name for name in names}
         try:
             return self._catalogue(names, quoted)
-        except (EngineError, MigrationRefused):
+        except SdeError:
             raise
         except Exception as exc:
             raise EngineError(

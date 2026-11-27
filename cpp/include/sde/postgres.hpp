@@ -34,6 +34,8 @@ namespace sde {
 namespace detail::postgres {
 class Connection;
 class Fences;
+struct CatalogueRows;
+class CatalogueRead;
 }  // namespace detail::postgres
 
 struct PostgresOptions {
@@ -54,6 +56,7 @@ class PostgresEngine final : public Engine,
                              public SchemaValidator,
                              public MarksCopies,
                              public ReadsTableFacts,
+                             public CatalogueReader,
                              public StorageMeasurable {
  public:
   /// Nothing is opened until `connect`.
@@ -84,6 +87,10 @@ class PostgresEngine final : public Engine,
   /// Each name's table as this connection's statements reach it: its identity and its mark (format
   /// contract section 7r), one look-up of the catalogue for all of them.
   std::map<std::string, TableFacts> table_facts(const std::vector<std::string>& tables) override;
+  /// One read of the catalogue for `tables` (format contract section 7c): what a session's check
+  /// reads of each - its columns, its indexes, its write fence - in five statements whatever their
+  /// number, each name resolved as the check by table resolves it. Never kept by this adapter.
+  std::unique_ptr<Catalogue> catalogue(const std::vector<std::string>& tables) override;
   void insert(const std::string& table, const Row& values) override;
   std::optional<Row> get(const std::string& table, const Row& key) override;
   /// One transaction of this engine, nested ones as savepoints. A transaction the server aborted
@@ -131,6 +138,7 @@ class PostgresEngine final : public Engine,
 
  private:
   friend class detail::postgres::Fences;
+  friend class detail::postgres::CatalogueRead;
   class Use;
 
   [[nodiscard]] detail::postgres::Connection& cx();
@@ -139,9 +147,11 @@ class PostgresEngine final : public Engine,
                            const std::vector<std::optional<std::string>>& parameters,
                            const std::string& refused);
   void execute_schema(const std::vector<std::string>& statements);
-  void verify_schema(const PhysicalLayout& layout);
+  /// With `read`, from its rows where it holds every table the layout names.
+  void verify_schema(const PhysicalLayout& layout, detail::postgres::CatalogueRows* read = nullptr);
   [[nodiscard]] bool same_type(const std::string& declared, const std::string& reported);
-  std::vector<PhysicalFinding> physical_findings(const PhysicalLayout& layout, const Keys& keys);
+  std::vector<PhysicalFinding> physical_findings(const PhysicalLayout& layout, const Keys& keys,
+                                                 const detail::postgres::CatalogueRows* read = nullptr);
 
   std::string dsn_;
   PostgresOptions options_;

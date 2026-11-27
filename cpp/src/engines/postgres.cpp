@@ -107,6 +107,103 @@ std::vector<std::string> json_texts(std::string_view text) {
   return out;
 }
 
+// pg_attribute rather than information_schema, for format_type: the canonical spelling with the
+// modifier, which is what makes comparing types possible.
+constexpr std::string_view kColumnsInSchema =
+    "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod) "
+    "FROM pg_attribute a "
+    "JOIN pg_class c ON c.oid = a.attrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = current_schema() AND c.relname::text = ANY($1::text[]) "
+    "AND a.attnum > 0 AND NOT a.attisdropped";
+
+// The catalogues are readable by any login. An index with a predicate, an expression or INCLUDE
+// columns is not the index a layout declares, however its name reads; nor is a unique one, or one
+// an interrupted concurrent build left invalid. Arrays come back as JSON.
+constexpr std::string_view kIndexesInSchema =
+    "SELECT t.relname::text, ic.relname::text, i.indisprimary, am.amname::text, "
+    "array_to_json(ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY "
+    "k(num, pos) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num "
+    "ORDER BY k.pos))::text, "
+    "i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = i.indnatts, "
+    "i.indisunique, i.indisvalid AND i.indisready, "
+    "array_to_json(ARRAY(SELECT coalesce(co.collname::text, '') FROM unnest(i.indcollation) "
+    "WITH ORDINALITY k(oid, pos) LEFT JOIN pg_collation co ON co.oid = k.oid "
+    "ORDER BY k.pos))::text "
+    "FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid "
+    "JOIN pg_class t ON t.oid = i.indrelid JOIN pg_am am ON am.oid = ic.relam "
+    "JOIN pg_namespace n ON n.oid = t.relnamespace "
+    "WHERE n.nspname = current_schema() AND t.relname::text = ANY($1::text[])";
+
+}  // namespace
+
+namespace detail::postgres {
+
+/// A column as the schema check reads it (`kColumnsInSchema`): its table, its name, its type.
+struct ColumnRow {
+  std::string table;
+  std::string column;
+  std::string type;
+};
+
+/// An index as the physical check reads it (`kIndexesInSchema`).
+struct IndexRow {
+  std::string table;
+  std::string index;
+  bool primary = false;
+  std::string method;
+  std::vector<std::string> columns;
+  bool simple = false;
+  bool unique = false;
+  bool usable = false;
+  /// Each key column's collation, read for a simple index alone, as the check reads it.
+  std::vector<std::string> collations;
+};
+
+/// What one read of the catalogue holds (`PostgresEngine::catalogue`), by table name.
+struct CatalogueRows {
+  std::set<std::string> names;
+  /// Through the search path, as a fence resolves a name.
+  std::map<std::string, Relation> relations;
+  std::map<std::string, std::vector<EpochColumn>> epochs;
+  std::map<std::string, std::map<std::string, std::string>> constraints;
+  /// In `current_schema()`, as the schema check reads them.
+  std::vector<ColumnRow> columns;
+  std::vector<IndexRow> indexes;
+  /// The server's answer to each pair of type spellings asked in this read: a `timestamptz` column
+  /// is reported as `timestamp with time zone`, and asking once a column was a statement a table.
+  std::map<std::pair<std::string, std::string>, bool> types;
+
+  /// Whether the read holds every one of `tables`: a check of others reads the engine.
+  [[nodiscard]] bool holds(const std::vector<std::string>& tables) const {
+    return std::all_of(tables.begin(), tables.end(),
+                       [&](const std::string& table) { return names.contains(table); });
+  }
+};
+
+}  // namespace detail::postgres
+
+namespace {
+
+detail::postgres::ColumnRow column_row(const Result& result, int row) {
+  return {std::string(result.text(row, 0)), std::string(result.text(row, 1)),
+          std::string(result.text(row, 2))};
+}
+
+detail::postgres::IndexRow index_row(const Result& result, int row) {
+  detail::postgres::IndexRow out;
+  out.table = std::string(result.text(row, 0));
+  out.index = std::string(result.text(row, 1));
+  out.primary = result.text(row, 2) == "t";
+  out.method = std::string(result.text(row, 3));
+  out.columns = json_texts(result.text(row, 4));
+  out.simple = result.text(row, 5) == "t";
+  out.unique = result.text(row, 6) == "t";
+  out.usable = result.text(row, 7) == "t";
+  if (out.simple) out.collations = json_texts(result.text(row, 8));
+  return out;
+}
+
 }  // namespace
 
 // --- one thread at a time -----------------------------------------------------------------------
@@ -137,6 +234,50 @@ class PostgresEngine::Use {
  private:
   PostgresEngine& engine_;
 };
+
+// --- one read of the catalogue -----------------------------------------------------------------
+
+namespace detail::postgres {
+
+/// A read's answers, through the engine's own checks (`PostgresEngine::catalogue`).
+class CatalogueRead final : public Catalogue {
+ public:
+  CatalogueRead(PostgresEngine& engine, CatalogueRows rows)
+      : engine_(engine), rows_(std::move(rows)) {}
+
+  std::vector<PhysicalFinding> validate_schema(const PhysicalLayout& layout,
+                                               const Keys& keys) override {
+    const PostgresEngine::Use use(engine_);
+    engine_.verify_schema(layout, &rows_);
+    return keys.empty() ? std::vector<PhysicalFinding>{}
+                        : engine_.physical_findings(layout, keys, &rows_);
+  }
+
+  FenceMetadata fence_metadata(const std::string& table) override {
+    if (!rows_.names.contains(table)) {
+      (void)engine_.cx();
+      return engine_.fences_->metadata(table);
+    }
+    const auto relation = rows_.relations.find(table);
+    const std::optional<Relation> found =
+        relation == rows_.relations.end() ? std::nullopt : std::optional<Relation>(relation->second);
+    const auto epochs = rows_.epochs.find(table);
+    const auto constraints = rows_.constraints.find(table);
+    return ::sde::detail::postgres::fence_metadata(
+        found,
+        fenceable(found) && epochs != rows_.epochs.end() ? epochs->second
+                                                         : std::vector<EpochColumn>{},
+        fenceable(found) && constraints != rows_.constraints.end()
+            ? constraints->second
+            : std::map<std::string, std::string>{});
+  }
+
+ private:
+  PostgresEngine& engine_;
+  CatalogueRows rows_;
+};
+
+}  // namespace detail::postgres
 
 // --- connection ---------------------------------------------------------------------------------
 
@@ -218,8 +359,67 @@ Capabilities PostgresEngine::capabilities() noexcept {
   offered.schema = this;
   offered.copies = this;
   offered.facts = this;
+  offered.catalogue = this;
   offered.storage = this;
   return offered;
+}
+
+std::unique_ptr<Catalogue> PostgresEngine::catalogue(const std::vector<std::string>& tables) {
+  const Use use(*this);
+  detail::postgres::CatalogueRows rows;
+  rows.names = std::set<std::string>(tables.begin(), tables.end());
+  const std::vector<std::string> names(rows.names.begin(), rows.names.end());
+  std::map<std::string, std::string> named;  // the quoted name, as a fence resolves it
+  std::vector<std::string> quoted;
+  for (const std::string& name : names) {
+    named.emplace(quote(name), name);
+    quoted.push_back(quote(name));
+  }
+  try {
+    Connection& connection = cx();
+    const std::string list = detail::postgres::text_array(quoted);
+    const Result relations = connection.execute(
+        "SELECT q.name, c.oid::text, c.relkind, EXISTS (SELECT 1 FROM pg_inherits i "
+        "WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) FROM unnest($1::text[]) AS q(name) "
+        "JOIN pg_class c ON c.oid = to_regclass(q.name)",
+        {list});
+    for (int row = 0; row < relations.rows(); ++row) {
+      rows.relations[named.at(std::string(relations.text(row, 0)))] = detail::postgres::Relation{
+          std::string(relations.text(row, 1)), std::string(relations.text(row, 2)),
+          relations.text(row, 3) == "t"};
+    }
+    const Result epochs = connection.execute(
+        "SELECT q.name, a.atttypid='bigint'::regtype, a.attnotnull, a.attgenerated, "
+        "pg_get_expr(d.adbin,d.adrelid) FROM unnest($1::text[]) AS q(name) "
+        "JOIN pg_attribute a ON a.attrelid = to_regclass(q.name) "
+        "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+        "WHERE a.attname=$2 AND NOT a.attisdropped",
+        {list, std::string(EPOCH_COLUMN)});
+    for (int row = 0; row < epochs.rows(); ++row) {
+      rows.epochs[named.at(std::string(epochs.text(row, 0)))].push_back(detail::postgres::EpochColumn{
+          epochs.text(row, 1) == "t", epochs.text(row, 2) == "t", std::string(epochs.text(row, 3)),
+          epochs.is_null(row, 4) ? std::nullopt
+                                 : std::optional<std::string>(std::string(epochs.text(row, 4)))});
+    }
+    const Result constraints = connection.execute(
+        "SELECT q.name, con.conname, pg_get_constraintdef(con.oid) "
+        "FROM unnest($1::text[]) AS q(name) "
+        "JOIN pg_constraint con ON con.conrelid = to_regclass(q.name) WHERE con.contype='c'",
+        {list});
+    for (int row = 0; row < constraints.rows(); ++row) {
+      rows.constraints[named.at(std::string(constraints.text(row, 0)))]
+                      [std::string(constraints.text(row, 1))] = std::string(constraints.text(row, 2));
+    }
+    const std::string in_schema = detail::postgres::text_array(names);
+    const Result columns = connection.execute(std::string(kColumnsInSchema), {in_schema});
+    for (int row = 0; row < columns.rows(); ++row) rows.columns.push_back(column_row(columns, row));
+    const Result indexes = connection.execute(std::string(kIndexesInSchema), {in_schema});
+    for (int row = 0; row < indexes.rows(); ++row) rows.indexes.push_back(index_row(indexes, row));
+  } catch (const ServerError& error) {
+    throw EngineError("the catalogue of " + std::to_string(names.size()) +
+                      " table(s) could not be read: " + explain(error.what()));
+  }
+  return std::make_unique<detail::postgres::CatalogueRead>(*this, std::move(rows));
 }
 
 WriteFence PostgresEngine::write_fence(const std::string& table, const std::string& project_id) {
@@ -374,8 +574,8 @@ std::vector<PhysicalFinding> PostgresEngine::validate_schema(const PhysicalLayou
   return keys.empty() ? std::vector<PhysicalFinding>{} : physical_findings(layout, keys);
 }
 
-std::vector<PhysicalFinding> PostgresEngine::physical_findings(const PhysicalLayout& layout,
-                                                               const Keys& keys) {
+std::vector<PhysicalFinding> PostgresEngine::physical_findings(
+    const PhysicalLayout& layout, const Keys& keys, const detail::postgres::CatalogueRows* read) {
   const std::vector<DeclaredTable> declared = declared_tables(layout, keys);
   if (declared.empty()) return {};
   std::vector<std::string> names;
@@ -392,50 +592,34 @@ std::vector<PhysicalFinding> PostgresEngine::physical_findings(const PhysicalLay
   std::map<std::string, std::map<std::string, Found>> indexes;
   std::map<std::pair<std::string, std::string>, std::vector<std::pair<std::string, std::string>>>
       collations;
-  // The catalogues are readable by any login. An index with a predicate, an expression or INCLUDE
-  // columns is not the index a layout declares, however its name reads; nor is a unique one, or
-  // one an interrupted concurrent build left invalid. Arrays come back as JSON.
-  const Result result = [&] {
-    try {
-      return cx().execute(
-          "SELECT t.relname::text, ic.relname::text, i.indisprimary, am.amname::text, "
-          "array_to_json(ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY "
-          "k(num, pos) JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num "
-          "ORDER BY k.pos))::text, "
-          "i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = i.indnatts, "
-          "i.indisunique, i.indisvalid AND i.indisready, "
-          "array_to_json(ARRAY(SELECT coalesce(co.collname::text, '') FROM unnest(i.indcollation) "
-          "WITH ORDINALITY k(oid, pos) LEFT JOIN pg_collation co ON co.oid = k.oid "
-          "ORDER BY k.pos))::text "
-          "FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid "
-          "JOIN pg_class t ON t.oid = i.indrelid JOIN pg_am am ON am.oid = ic.relam "
-          "JOIN pg_namespace n ON n.oid = t.relnamespace "
-          "WHERE n.nspname = current_schema() AND t.relname::text = ANY($1::text[])",
-          {detail::postgres::text_array(names)});
-    } catch (const ServerError& error) {
-      throw EngineError("reading the physical design failed: " + explain(error.what()));
+  std::vector<detail::postgres::IndexRow> rows;
+  if (read != nullptr && read->holds(names)) {
+    const std::set<std::string> wanted(names.begin(), names.end());
+    for (const detail::postgres::IndexRow& row : read->indexes) {
+      if (wanted.contains(row.table)) rows.push_back(row);
     }
-  }();
-  for (int row = 0; row < result.rows(); ++row) {
-    const std::string table(result.text(row, 0));
-    const std::string index(result.text(row, 1));
-    const bool is_primary = result.text(row, 2) == "t";
-    const std::vector<std::string> columns = json_texts(result.text(row, 4));
-    const bool simple = result.text(row, 5) == "t";
-    if (simple) {
-      const std::vector<std::string> collated = json_texts(result.text(row, 8));
-      auto& pairs = collations[{table, index}];
-      for (std::size_t i = 0; i < std::min(columns.size(), collated.size()); ++i) {
-        pairs.emplace_back(columns[i], collated[i]);
+  } else {
+    const Result result = [&] {
+      try {
+        return cx().execute(std::string(kIndexesInSchema), {detail::postgres::text_array(names)});
+      } catch (const ServerError& error) {
+        throw EngineError("reading the physical design failed: " + explain(error.what()));
+      }
+    }();
+    for (int row = 0; row < result.rows(); ++row) rows.push_back(index_row(result, row));
+  }
+  for (const detail::postgres::IndexRow& row : rows) {
+    if (row.simple) {
+      auto& pairs = collations[{row.table, row.index}];
+      for (std::size_t i = 0; i < std::min(row.columns.size(), row.collations.size()); ++i) {
+        pairs.emplace_back(row.columns[i], row.collations[i]);
       }
     }
-    if (is_primary) {
-      primary[table] = columns;
-      primary_index[table] = index;
+    if (row.primary) {
+      primary[row.table] = row.columns;
+      primary_index[row.table] = row.index;
     } else {
-      indexes[table][index] =
-          Found{std::string(result.text(row, 3)), columns, simple, result.text(row, 6) == "t",
-                result.text(row, 7) == "t"};
+      indexes[row.table][row.index] = Found{row.method, row.columns, row.simple, row.unique, row.usable};
     }
   }
   // A primary key or declared index whose text columns are in another collation than the reads'
@@ -508,7 +692,8 @@ std::vector<PhysicalFinding> PostgresEngine::physical_findings(const PhysicalLay
   return findings;
 }
 
-void PostgresEngine::verify_schema(const PhysicalLayout& layout) {
+void PostgresEngine::verify_schema(const PhysicalLayout& layout,
+                                   detail::postgres::CatalogueRows* read) {
   std::map<std::string, std::map<std::string, std::string>> expected;
   for (const auto& [entity, table] : layout.tables) {
     const auto columns = layout.columns.find(entity);
@@ -518,27 +703,33 @@ void PostgresEngine::verify_schema(const PhysicalLayout& layout) {
   if (expected.empty()) return;
   std::vector<std::string> names;
   for (const auto& [table, unused] : expected) names.push_back(table);
-  // pg_attribute rather than information_schema, for format_type: the canonical spelling with the
-  // modifier, which is what makes comparing types possible.
-  Result result = [&] {
-    try {
-      return cx().execute(
-          "SELECT c.relname::text, a.attname::text, format_type(a.atttypid, a.atttypmod) "
-          "FROM pg_attribute a "
-          "JOIN pg_class c ON c.oid = a.attrelid "
-          "JOIN pg_namespace n ON n.oid = c.relnamespace "
-          "WHERE n.nspname = current_schema() AND c.relname::text = ANY($1::text[]) "
-          "AND a.attnum > 0 AND NOT a.attisdropped",
-          {detail::postgres::text_array(names)});
-    } catch (const ServerError& error) {
-      throw EngineError("reading the schema failed: " + explain(error.what()));
-    }
-  }();
   std::map<std::string, std::map<std::string, std::string>> found;
-  for (int row = 0; row < result.rows(); ++row) {
-    found[std::string(result.text(row, 0))][std::string(result.text(row, 1))] =
-        std::string(result.text(row, 2));
+  if (read != nullptr && read->holds(names)) {
+    for (const detail::postgres::ColumnRow& row : read->columns) {
+      if (expected.contains(row.table)) found[row.table][row.column] = row.type;
+    }
+  } else {
+    const Result result = [&] {
+      try {
+        return cx().execute(std::string(kColumnsInSchema), {detail::postgres::text_array(names)});
+      } catch (const ServerError& error) {
+        throw EngineError("reading the schema failed: " + explain(error.what()));
+      }
+    }();
+    for (int row = 0; row < result.rows(); ++row) {
+      const detail::postgres::ColumnRow column = column_row(result, row);
+      found[column.table][column.column] = column.type;
+    }
   }
+  // Asked of the server once a pair of spellings in a read (`CatalogueRows::types`).
+  const auto same = [&](const std::string& declared, const std::string& reported) {
+    if (read == nullptr) return same_type(declared, reported);
+    const auto pair = std::make_pair(declared, reported);
+    if (const auto known = read->types.find(pair); known != read->types.end()) return known->second;
+    const bool answer = same_type(declared, reported);
+    read->types.emplace(pair, answer);
+    return answer;
+  };
   for (const auto& [table, columns] : expected) {
     const auto actual = found.find(table);
     if (actual == found.end()) {
@@ -564,7 +755,7 @@ void PostgresEngine::verify_schema(const PhysicalLayout& layout) {
     }
     for (const auto& [column, declared] : columns) {
       const std::string& reported = actual->second.at(column);
-      if (same_type(declared, reported)) continue;
+      if (same(declared, reported)) continue;
       throw EngineError(
           table + "." + column + " is " + python_repr(reported) + " and this map declares it " +
           python_repr(declared) +

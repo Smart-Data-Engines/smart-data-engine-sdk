@@ -136,6 +136,68 @@ class ClickHouseEngine::Use {
 
 // --- connection ---------------------------------------------------------------------------------
 
+// --- one read of the catalogue -----------------------------------------------------------------
+
+namespace detail::clickhouse {
+
+/// What one read of the catalogue holds (`ClickHouseEngine::catalogue`), by table name.
+struct CatalogueRows {
+  std::set<std::string> names;
+  /// The current database's `engine`.
+  std::vector<std::vector<Value>> database;
+  /// `toString(uuid), engine, formatQuery(create_table_query), sorting_key, partition_key`.
+  std::map<std::string, std::vector<Value>> tables;
+  /// `name, type, default_kind, default_expression` of each column.
+  std::map<std::string, std::vector<std::vector<Value>>> columns;
+
+  /// Whether the read holds every one of `wanted`: a check of others reads the engine.
+  [[nodiscard]] bool holds(const std::vector<std::string>& wanted) const {
+    return std::all_of(wanted.begin(), wanted.end(),
+                       [&](const std::string& table) { return names.contains(table); });
+  }
+};
+
+/// A read's answers, through the engine's own checks (`ClickHouseEngine::catalogue`).
+class CatalogueRead final : public Catalogue {
+ public:
+  CatalogueRead(ClickHouseEngine& engine, CatalogueRows rows)
+      : engine_(engine), rows_(std::move(rows)) {}
+
+  std::vector<PhysicalFinding> validate_schema(const PhysicalLayout& layout,
+                                               const Keys& keys) override {
+    const ClickHouseEngine::Use use(engine_);
+    return as_engine_error([&] {
+      engine_.verify_schema(layout, &rows_);
+      return keys.empty() ? std::vector<PhysicalFinding>{}
+                          : engine_.physical_findings(layout, keys, &rows_);
+    });
+  }
+
+  FenceMetadata fence_metadata(const std::string& table) override {
+    if (!rows_.names.contains(table)) {
+      (void)engine_.http();
+      return engine_.fences_->metadata(table);
+    }
+    std::vector<std::vector<Value>> rows;
+    if (const auto found = rows_.tables.find(table); found != rows_.tables.end()) {
+      rows.push_back({found->second.begin(), found->second.begin() + 3});
+    }
+    std::vector<std::vector<Value>> epoch;
+    if (const auto found = rows_.columns.find(table); found != rows_.columns.end()) {
+      for (const std::vector<Value>& column : found->second) {
+        if (text_at(column, 0) == EPOCH_COLUMN) epoch.push_back({column.begin() + 1, column.end()});
+      }
+    }
+    return ::sde::detail::clickhouse::fence_metadata(rows_.database, rows, epoch);
+  }
+
+ private:
+  ClickHouseEngine& engine_;
+  CatalogueRows rows_;
+};
+
+}  // namespace detail::clickhouse
+
 ClickHouseEngine::ClickHouseEngine(std::string_view dsn, ClickHouseOptions options)
     : target_(std::make_unique<detail::clickhouse::Target>(detail::clickhouse::parse_dsn(dsn))),
       options_(std::move(options)),
@@ -291,9 +353,48 @@ Capabilities ClickHouseEngine::capabilities() noexcept {
   offered.schema = this;
   offered.copies = this;
   offered.facts = this;
+  offered.catalogue = this;
   offered.storage = this;
   offered.temporal = this;
   return offered;
+}
+
+std::unique_ptr<Catalogue> ClickHouseEngine::catalogue(const std::vector<std::string>& tables) {
+  const Use use(*this);
+  detail::clickhouse::CatalogueRows rows;
+  rows.names = std::set<std::string>(tables.begin(), tables.end());
+  try {
+    rows.database = answer("SELECT engine FROM system.databases WHERE name = currentDatabase()").rows;
+    if (!rows.names.empty()) {
+      // The names are in the statement, as in `table_facts`, and ClickHouse parses one within its
+      // max_query_size (256 KiB by default): some thousands of tables, the bound that read has.
+      std::string names;
+      for (const std::string& table : rows.names) {
+        names += (names.empty() ? "" : ", ") + literal(Value(table));
+      }
+      for (std::vector<Value>& row :
+           answer("SELECT name, toString(uuid), engine, formatQuery(create_table_query), "
+                  "sorting_key, partition_key FROM system.tables "
+                  "WHERE database = currentDatabase() AND has([" + names + "], name)")
+               .rows) {
+        const std::string name = text_at(row, 0);
+        rows.tables[name] = std::vector<Value>(row.begin() + 1, row.end());
+      }
+      for (std::vector<Value>& row :
+           answer("SELECT table, name, type, default_kind, default_expression FROM system.columns "
+                  "WHERE database = currentDatabase() AND has([" + names + "], table)")
+               .rows) {
+        const std::string table = text_at(row, 0);
+        rows.columns[table].push_back(std::vector<Value>(row.begin() + 1, row.end()));
+      }
+    }
+  } catch (const SdeError&) {
+    throw;
+  } catch (const std::exception& error) {
+    throw EngineError("the catalogue of " + std::to_string(rows.names.size()) +
+                      " table(s) could not be read: " + failure(error));
+  }
+  return std::make_unique<detail::clickhouse::CatalogueRead>(*this, std::move(rows));
 }
 
 WriteFence ClickHouseEngine::write_fence(const std::string& table, const std::string& project_id) {
@@ -417,8 +518,8 @@ std::vector<PhysicalFinding> ClickHouseEngine::validate_schema(const PhysicalLay
   });
 }
 
-std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(const PhysicalLayout& layout,
-                                                                 const Keys& keys) {
+std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(
+    const PhysicalLayout& layout, const Keys& keys, const detail::clickhouse::CatalogueRows* read) {
   const std::vector<DeclaredTable> declared = declared_tables(layout, keys);
   if (declared.empty()) return {};
   std::vector<std::string> tables;
@@ -429,12 +530,20 @@ std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(const PhysicalL
   }
   std::sort(indexed.begin(), indexed.end());
   std::map<std::string, std::pair<std::string, std::string>> keys_found;
-  for (const std::vector<Value>& row :
-       answer("SELECT name, sorting_key, partition_key FROM system.tables "
-              "WHERE database = currentDatabase() AND name IN " +
-              array_literal(tables))
-           .rows) {
-    keys_found[text_at(row, 0)] = {text_at(row, 1), text_at(row, 2)};
+  if (read != nullptr && read->holds(tables)) {
+    for (const std::string& table : tables) {
+      if (const auto found = read->tables.find(table); found != read->tables.end()) {
+        keys_found[table] = {text_at(found->second, 3), text_at(found->second, 4)};
+      }
+    }
+  } else {
+    for (const std::vector<Value>& row :
+         answer("SELECT name, sorting_key, partition_key FROM system.tables "
+                "WHERE database = currentDatabase() AND name IN " +
+                array_literal(tables))
+             .rows) {
+      keys_found[text_at(row, 0)] = {text_at(row, 1), text_at(row, 2)};
+    }
   }
   struct Present {
     std::string type_full;
@@ -525,7 +634,8 @@ std::vector<PhysicalFinding> ClickHouseEngine::physical_findings(const PhysicalL
   return findings;
 }
 
-void ClickHouseEngine::verify_schema(const PhysicalLayout& layout) {
+void ClickHouseEngine::verify_schema(const PhysicalLayout& layout,
+                                     const detail::clickhouse::CatalogueRows* read) {
   std::map<std::string, std::map<std::string, std::string>> expected;
   for (const auto& [entity, table] : layout.tables) {
     const auto columns = layout.columns.find(entity);
@@ -536,11 +646,21 @@ void ClickHouseEngine::verify_schema(const PhysicalLayout& layout) {
   std::vector<std::string> names;
   for (const auto& [table, unused] : expected) names.push_back(table);
   std::map<std::string, std::map<std::string, std::string>> found;
-  for (const std::vector<Value>& row : answer("SELECT table, name, type FROM system.columns "
-                                              "WHERE database = currentDatabase() AND table IN " +
-                                              array_literal(names))
-                                           .rows) {
-    found[text_at(row, 0)][text_at(row, 1)] = text_at(row, 2);
+  if (read != nullptr && read->holds(names)) {
+    for (const std::string& table : names) {
+      const auto columns = read->columns.find(table);
+      if (columns == read->columns.end()) continue;
+      for (const std::vector<Value>& row : columns->second) {
+        found[table][text_at(row, 0)] = text_at(row, 1);
+      }
+    }
+  } else {
+    for (const std::vector<Value>& row : answer("SELECT table, name, type FROM system.columns "
+                                                "WHERE database = currentDatabase() AND table IN " +
+                                                array_literal(names))
+                                             .rows) {
+      found[text_at(row, 0)][text_at(row, 1)] = text_at(row, 2);
+    }
   }
   for (const auto& [table, columns] : expected) {
     const auto actual = found.find(table);
