@@ -178,6 +178,18 @@ def _complete(state: FenceState) -> FenceState:
     return state
 
 
+def checked_fence_state(metadata: FenceMetadata, project_id: str) -> FenceState:
+    """A table's fence state from its metadata, refused when it is another project's or its write
+    epoch column has another definition: what :meth:`WriteFence.state` answers, and what an opening
+    session's one read of the catalogue answers for each table without a fence object."""
+    state = fence_state(metadata)
+    if state.project_id is not None and state.project_id != project_id:
+        raise MigrationRefused("the write fence belongs to another project")
+    if state.column == "conflict":
+        raise MigrationRefused("the reserved write-epoch column has an incompatible definition")
+    return state
+
+
 class WriteFence:
     """A table's provisioning capability. Serialize executor commands per project state directory.
 
@@ -197,12 +209,7 @@ class WriteFence:
         self.project_id = project_id
 
     def state(self) -> FenceState:
-        state = fence_state(self._backend.metadata(self.table))
-        if state.project_id is not None and state.project_id != self.project_id:
-            raise MigrationRefused("the write fence belongs to another project")
-        if state.column == "conflict":
-            raise MigrationRefused("the reserved write-epoch column has an incompatible definition")
-        return state
+        return checked_fence_state(self._backend.metadata(self.table), self.project_id)
 
     def _ready(self) -> FenceState:
         return _complete(self.state())

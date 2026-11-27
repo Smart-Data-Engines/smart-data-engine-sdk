@@ -58,7 +58,7 @@ import ssl
 import stat
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from types import MappingProxyType
 from typing import Any, Final, cast
@@ -87,7 +87,7 @@ from ..placement import BACKFILL_TABLE, WATERMARK_TABLE, PhysicalLayout
 from ..query import ReadColumn, ReadPlan, read_row, read_sql, summary_sql
 from ..schema import QUOTE, copy_statements, schema_statements
 from ..temporal_range import RANGE_SQL, TemporalRange, from_engine_text
-from ..write_fence import WriteFence
+from ..write_fence import FenceMetadata, WriteFence
 from ._clickhouse_connection import (
     CONNECT_TIMEOUT_SECONDS as CONNECT_TIMEOUT_SECONDS,
 )
@@ -99,7 +99,7 @@ from ._clickhouse_connection import (
     parse_dsn,
 )
 from ._storage import STORAGE_COLUMNS
-from ._write_fences import ClickHouseFences
+from ._write_fences import ClickHouseFences, clickhouse_fence_metadata
 
 __all__ = ["STORAGE_COLUMNS", "ClickHouseEngine"]
 
@@ -723,8 +723,50 @@ class ClickHouseEngine:
         self._verify_schema(layout)
         return () if keys is None else self._physical_findings(layout, keys)
 
+    @guarded
+    def catalogue(self, tables: Sequence[str]) -> ClickHouseCatalogue:
+        """One read of the catalogue for ``tables``: what an opening session checks of each - its
+        columns, its sort and partition keys, its write fence - in three statements whatever their
+        number, where a check by table sent five a table. A value the check holds for one call and
+        this adapter never keeps: any other read here asks the engine again."""
+        names = sorted(set(tables))
+        try:
+            database = self._cx.query(
+                "SELECT engine FROM system.databases WHERE name = currentDatabase()"
+            ).result_rows
+            described = self._cx.query(
+                "SELECT name, toString(uuid), engine, formatQuery(create_table_query), "
+                "sorting_key, partition_key FROM system.tables "
+                "WHERE database = currentDatabase() AND has({names:Array(String)}, name)",
+                parameters={"names": names},
+            ).result_rows
+            columns = self._cx.query(
+                "SELECT table, name, type, default_kind, default_expression FROM system.columns "
+                "WHERE database = currentDatabase() AND has({names:Array(String)}, table)",
+                parameters={"names": names},
+            ).result_rows
+        except Exception as exc:
+            raise EngineError(
+                f"the catalogue of {len(names)} table(s) could not be read: {exc}"
+            ) from exc
+        by_table: dict[str, list[tuple[str, str, str, str]]] = {}
+        for table, name, kind, default_kind, default_expression in columns:
+            by_table.setdefault(str(table), []).append(
+                (str(name), str(kind), str(default_kind), str(default_expression))
+            )
+        return ClickHouseCatalogue(
+            engine=self,
+            names=frozenset(names),
+            database=tuple(tuple(row) for row in database),
+            tables={str(row[0]): tuple(row[1:]) for row in described},
+            columns=by_table,
+        )
+
     def _physical_findings(
-        self, layout: PhysicalLayout, keys: Mapping[str, Sequence[str]]
+        self,
+        layout: PhysicalLayout,
+        keys: Mapping[str, Sequence[str]],
+        catalogue: ClickHouseCatalogue | None = None,
     ) -> tuple[PhysicalFinding, ...]:
         """Sort key, partition and data-skipping indexes as the catalogue reports them.
 
@@ -737,11 +779,16 @@ class ClickHouseEngine:
         if not declared:
             return ()
         tables = [entry.table for entry in declared]
-        described = self._cx.query(
-            "SELECT name, sorting_key, partition_key FROM system.tables "
-            "WHERE database = currentDatabase() AND name IN %(tables)s",
-            parameters={"tables": tables},
-        ).result_rows
+        if catalogue is not None and catalogue.names >= set(tables):
+            described = [
+                (name, row[3], row[4]) for name, row in catalogue.tables.items() if name in tables
+            ]
+        else:
+            described = self._cx.query(
+                "SELECT name, sorting_key, partition_key FROM system.tables "
+                "WHERE database = currentDatabase() AND name IN %(tables)s",
+                parameters={"tables": tables},
+            ).result_rows
         keys_found = {str(name): (str(sort), str(part)) for name, sort, part in described}
         present: dict[str, dict[str, tuple[str, str, int]]] = {}
         unreadable = ""
@@ -830,7 +877,9 @@ class ClickHouseEngine:
                     )
         return tuple(findings)
 
-    def _verify_schema(self, layout: PhysicalLayout) -> None:
+    def _verify_schema(
+        self, layout: PhysicalLayout, catalogue: ClickHouseCatalogue | None = None
+    ) -> None:
         """The same check as the PostgreSQL adapter, for the same reason.
 
         `CREATE TABLE IF NOT EXISTS` keeps whatever table is already there, so a leftover from an
@@ -851,13 +900,20 @@ class ClickHouseEngine:
         if not expected:
             return
 
-        result = self._cx.query(
-            "SELECT table, name, type FROM system.columns "
-            "WHERE database = currentDatabase() AND table IN %(tables)s",
-            parameters={"tables": sorted(expected)},
-        )
+        if catalogue is not None and catalogue.names >= set(expected):
+            rows: Sequence[Any] = [
+                (table, name, kind)
+                for table in sorted(expected)
+                for name, kind, _, _ in catalogue.columns.get(table, [])
+            ]
+        else:
+            rows = self._cx.query(
+                "SELECT table, name, type FROM system.columns "
+                "WHERE database = currentDatabase() AND table IN %(tables)s",
+                parameters={"tables": sorted(expected)},
+            ).result_rows
         found: dict[str, dict[str, str]] = {}
-        for table_name, column_name, column_type in result.result_rows:
+        for table_name, column_name, column_type in rows:
             found.setdefault(str(table_name), {})[str(column_name)] = str(column_type)
 
         for table, columns in sorted(expected.items()):
@@ -1651,3 +1707,43 @@ class ClickHouseEngine:
             "then not permitted to put them here. A silent no-op context manager would let the "
             "writes proceed and let you believe they were atomic."
         )
+
+
+@dataclass(frozen=True)
+class ClickHouseCatalogue:
+    """What one read of the catalogue says of a set of tables, for the check of an opening session
+    (format contract §7c): each table's columns, keys and fence, read once (:meth:`
+    ClickHouseEngine.catalogue`). It answers as the engine's own checks do, from these rows; a
+    table it was not asked for is checked against the engine."""
+
+    engine: ClickHouseEngine
+    names: frozenset[str]
+    database: tuple[tuple[Any, ...], ...]
+    tables: Mapping[str, tuple[Any, ...]]
+    """By name: ``uuid, engine, create_table_query, sorting_key, partition_key``."""
+    columns: Mapping[str, Sequence[tuple[str, str, str, str]]]
+    """By table: ``name, type, default_kind, default_expression`` of each column."""
+
+    def validate_schema(
+        self, layout: PhysicalLayout, *, keys: Mapping[str, Sequence[str]] | None = None
+    ) -> tuple[PhysicalFinding, ...]:
+        """What :meth:`ClickHouseEngine.validate_schema` answers for ``layout``, from this read."""
+        with self.engine._usage.operation():
+            self.engine._verify_schema(layout, catalogue=self)
+            return (
+                () if keys is None else self.engine._physical_findings(layout, keys, catalogue=self)
+            )
+
+    def fence_metadata(self, table: str) -> FenceMetadata:
+        """What the table's fence backend answers for ``table``, from this read."""
+        if table not in self.names:
+            with self.engine._usage.operation():
+                return ClickHouseFences(self.engine._cx).metadata(table)
+        row = self.tables.get(table)
+        rows = [] if row is None else [row[:3]]
+        epoch = [
+            (kind, default_kind, default_expression)
+            for name, kind, default_kind, default_expression in self.columns.get(table, [])
+            if name == EPOCH_COLUMN
+        ]
+        return clickhouse_fence_metadata(self.database, rows, epoch)

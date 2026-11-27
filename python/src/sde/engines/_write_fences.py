@@ -24,6 +24,36 @@ from ..write_fence import (
 )
 
 
+def postgres_fence_metadata(
+    rows: Sequence[Any], columns: Sequence[Any], constraints: Sequence[Any]
+) -> FenceMetadata:
+    """A PostgreSQL table's fence metadata from what the catalogue says of it: its ``oid, relkind,
+    inherits`` (one row, or none), its write epoch column's type, NOT NULL, generation and default,
+    and its CHECK constraints by name. Shared by the fence backend, which reads them for one table,
+    and by an opening session's one read of the catalogue."""
+    if len(rows) != 1:
+        raise EngineError("write-fence table does not exist")
+    identity, kind, inherits = rows[0]
+    if kind != "r" or inherits:
+        raise MigrationRefused(
+            "write fences support ordinary PostgreSQL tables without inheritance"
+        )
+    valid = (
+        bool(columns)
+        and tuple(columns[0][:3]) == (True, True, "")
+        and columns[0][3]
+        in (
+            "0",
+            "'0'::bigint",
+        )
+    )
+    return FenceMetadata(
+        str(identity),
+        "valid" if valid else "conflict" if columns else "absent",
+        {str(name): str(expression) for name, expression in constraints},
+    )
+
+
 class PostgresFences:
     def __init__(self, connection: Any) -> None:
         if not connection.autocommit:
@@ -46,6 +76,8 @@ class PostgresFences:
             raise MigrationRefused("write-fence DDL cannot run inside an application transaction")
 
     def metadata(self, table: str) -> FenceMetadata:
+        # The same statements, in the same order, as before the interpretation was shared: none
+        # after the one that settles a refusal.
         quoted = self._quote(table)
         rows = self._query(
             "SELECT c.oid::text, c.relkind, EXISTS (SELECT 1 FROM pg_inherits i "
@@ -53,39 +85,28 @@ class PostgresFences:
             "WHERE c.oid=to_regclass(%s)",
             [quoted],
         )
-        if len(rows) != 1:
-            raise EngineError("write-fence table does not exist")
-        identity, kind, inherits = rows[0]
-        if kind != "r" or inherits:
-            raise MigrationRefused(
-                "write fences support ordinary PostgreSQL tables without inheritance"
+        ordinary = len(rows) == 1 and rows[0][1] == "r" and not rows[0][2]
+        columns = (
+            self._query(
+                "SELECT a.atttypid='bigint'::regtype, a.attnotnull, a.attgenerated, "
+                "pg_get_expr(d.adbin,d.adrelid) FROM pg_attribute a "
+                "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+                "WHERE a.attrelid=to_regclass(%s) AND a.attname=%s AND NOT a.attisdropped",
+                [quoted, EPOCH_COLUMN],
             )
-        columns = self._query(
-            "SELECT a.atttypid='bigint'::regtype, a.attnotnull, a.attgenerated, "
-            "pg_get_expr(d.adbin,d.adrelid) FROM pg_attribute a "
-            "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
-            "WHERE a.attrelid=to_regclass(%s) AND a.attname=%s AND NOT a.attisdropped",
-            [quoted, EPOCH_COLUMN],
+            if ordinary
+            else []
         )
-        valid = (
-            bool(columns)
-            and columns[0][:3] == (True, True, "")
-            and columns[0][3]
-            in (
-                "0",
-                "'0'::bigint",
+        constraints = (
+            self._query(
+                "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conrelid=to_regclass(%s) AND contype='c'",
+                [quoted],
             )
+            if ordinary
+            else []
         )
-        constraints = self._query(
-            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
-            "WHERE conrelid=to_regclass(%s) AND contype='c'",
-            [quoted],
-        )
-        return FenceMetadata(
-            str(identity),
-            "valid" if valid else "conflict" if columns else "absent",
-            {str(name): str(expression) for name, expression in constraints},
-        )
+        return postgres_fence_metadata(rows, columns, constraints)
 
     def add_column(self, table: str) -> None:
         self._idle()
@@ -143,6 +164,40 @@ class PostgresFences:
         _held(self.metadata(table), project_id, hold)
 
 
+def clickhouse_fence_metadata(
+    database: Sequence[Any], rows: Sequence[Any], columns: Sequence[Any]
+) -> FenceMetadata:
+    """A ClickHouse table's fence metadata from what the catalogue says of it: the database's
+    engine, the table's `uuid, engine, create_table_query` (one row, or none), and the
+    `type, default_kind, default_expression` of its write epoch column. Shared by the fence backend,
+    which reads them for one table, and by an opening session's one read of the catalogue."""
+    if [tuple(row) for row in database] != [("Atomic",)]:
+        raise MigrationRefused("write fences require a local Atomic ClickHouse database")
+    if len(rows) != 1:
+        raise EngineError(
+            "write-fence table does not exist or is detached; resume the same operation"
+        )
+    identity, kind, create = rows[0]
+    if kind not in ("MergeTree", "ReplacingMergeTree"):
+        raise MigrationRefused(
+            "write fences support local MergeTree and ReplacingMergeTree tables"
+        )
+    valid = [tuple(row) for row in columns] == [("Int64", "DEFAULT", "0")]
+    constraints = {
+        name: expression.rstrip().removesuffix(",")
+        for name, expression in re.findall(
+            r'^\s*CONSTRAINT\s+[`"]?(__sde_f_[A-Za-z0-9_]+)[`"]?\s+CHECK\s+([^\n]+)',
+            str(create),
+            re.MULTILINE,
+        )
+    }
+    return FenceMetadata(
+        str(identity),
+        "valid" if valid else "conflict" if columns else "absent",
+        constraints,
+    )
+
+
 class ClickHouseFences:
     def __init__(self, client: Any) -> None:
         self._cx = client
@@ -171,38 +226,21 @@ class ClickHouseFences:
         )
 
     def metadata(self, table: str) -> FenceMetadata:
+        # The same statements, in the same order, as before the interpretation was shared: none
+        # after the one that settles a refusal.
         database = self._query("SELECT engine FROM system.databases WHERE name=currentDatabase()")
-        if database != [("Atomic",)]:
-            raise MigrationRefused("write fences require a local Atomic ClickHouse database")
-        rows = self._table(table)
-        if len(rows) != 1:
-            raise EngineError(
-                "write-fence table does not exist or is detached; resume the same operation"
+        atomic = [tuple(row) for row in database] == [("Atomic",)]
+        rows = self._table(table) if atomic else []
+        columns = (
+            self._query(
+                "SELECT type, default_kind, default_expression FROM system.columns WHERE "
+                "database=currentDatabase() AND table={table:String} AND name={column:String}",
+                {"table": table, "column": EPOCH_COLUMN},
             )
-        identity, kind, create = rows[0]
-        if kind not in ("MergeTree", "ReplacingMergeTree"):
-            raise MigrationRefused(
-                "write fences support local MergeTree and ReplacingMergeTree tables"
-            )
-        columns = self._query(
-            "SELECT type, default_kind, default_expression FROM system.columns "
-            "WHERE database=currentDatabase() AND table={table:String} AND name={column:String}",
-            {"table": table, "column": EPOCH_COLUMN},
+            if len(rows) == 1 and rows[0][1] in ("MergeTree", "ReplacingMergeTree")
+            else []
         )
-        valid = columns == [("Int64", "DEFAULT", "0")]
-        constraints = {
-            name: expression.rstrip().removesuffix(",")
-            for name, expression in re.findall(
-                r'^\s*CONSTRAINT\s+[`"]?(__sde_f_[A-Za-z0-9_]+)[`"]?\s+CHECK\s+([^\n]+)',
-                str(create),
-                re.MULTILINE,
-            )
-        }
-        return FenceMetadata(
-            str(identity),
-            "valid" if valid else "conflict" if columns else "absent",
-            constraints,
-        )
+        return clickhouse_fence_metadata(database, rows, columns)
 
     def add_column(self, table: str) -> None:
         self._command(

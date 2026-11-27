@@ -1,4 +1,4 @@
-import { EPOCH_COLUMN } from '../generation.js'
+import { EPOCH_COLUMN, type Catalogue } from '../generation.js'
 import { emit } from '../events.js'
 import type { EventSink } from '../events.js'
 import { UsageGate } from '../_usage.js'
@@ -61,7 +61,7 @@ const NIL_UUID = '00000000-0000-0000-0000-000000000000'
 import { exactBytes } from '../telemetry.js'
 import { Timestamp } from '../timestamp.js'
 import { WriteFence } from '../write-fence.js'
-import { ClickHouseFences, fenceIO } from './_write-fences.js'
+import { ClickHouseFences, clickhouseFenceMetadata, fenceIO } from './_write-fences.js'
 import { keyColumns, sameWidth } from '../migration.js'
 import type { PhysicalFinding } from '../physical.js'
 import { declaredTables, parseIdentifierList, parsePartitionKey } from '../physical.js'
@@ -517,10 +517,75 @@ export class ClickHouseEngine {
 
   /** DDL capability; use a dedicated connection separate from application traffic. */
   writeFence(table: string, options: { projectId: string }): WriteFence {
-    return new WriteFence(new ClickHouseFences({
+    return new WriteFence(this.fences(), table, options)
+  }
+
+  private fences(): ClickHouseFences {
+    return new ClickHouseFences({
       query: (sql) => fenceIO(() => this.query(sql)), command: (sql) => fenceIO(() => this.command(sql)),
       literal,
-    }), table, options)
+    })
+  }
+
+  /**
+   * One read of the catalogue for `tables` (format contract §7c): what an opening session checks of
+   * each - its columns, its sort and partition keys, its write fence - in three statements whatever
+   * their number, where a check by table sent five a table. The rows are the same rows the checks
+   * by table read and go through the same interpretation (`verifySchema`, `physicalFindings`,
+   * `clickhouseFenceMetadata`), so the answers and the refusals are theirs. A value the check holds
+   * for one call and this adapter never keeps: any other read here asks the engine again, and so
+   * does the read of a table the catalogue was not asked for.
+   */
+  async catalogue(tables: readonly string[]): Promise<Catalogue> {
+    const read = await this.readCatalogue(tables)
+    return {
+      validateSchema: (layout, options = {}) => this.usage.operation(async () => {
+        await this.verifySchema(layout, read)
+        return options.keys === undefined ? [] : this.physicalFindings(layout, options.keys, read)
+      }),
+      fenceMetadata: async (table) => {
+        if (!read.names.has(table)) return this.fences().metadata(table)
+        const row = read.tables.get(table)
+        const epoch = (read.columns.get(table) ?? []).filter((column) => column['name'] === EPOCH_COLUMN)
+        return clickhouseFenceMetadata(read.database, row === undefined ? [] : [row], epoch)
+      },
+    }
+  }
+
+  private async readCatalogue(tables: readonly string[]): Promise<CatalogueRows> {
+    const names = [...new Set(tables)].sort(compareCodePoints)
+    return this.usage.operation(async () => {
+      try {
+        const database = await this.query('SELECT engine FROM system.databases WHERE name = currentDatabase()')
+        // The names are in the statement, as in `tableFacts`, and ClickHouse parses one within its
+        // max_query_size (256 KiB by default): some thousands of tables, the bound that read has.
+        const list = names.map(literal).join(', ')
+        const described = names.length === 0 ? [] : await this.query(
+          'SELECT name, toString(uuid) AS identity, engine, formatQuery(create_table_query) AS definition, ' +
+            'sorting_key, partition_key FROM system.tables ' +
+            `WHERE database = currentDatabase() AND has([${list}], name)`,
+        )
+        const columns = names.length === 0 ? [] : await this.query(
+          'SELECT table, name, type, default_kind, default_expression FROM system.columns ' +
+            `WHERE database = currentDatabase() AND has([${list}], table)`,
+        )
+        const byTable = new Map<string, Row[]>()
+        for (const row of columns) {
+          const table = String(row['table'])
+          byTable.set(table, [...(byTable.get(table) ?? []), row])
+        }
+        return {
+          names: new Set(names),
+          database,
+          tables: new Map(described.map((row) => [String(row['name']), row])),
+          columns: byTable,
+        }
+      } catch (error) {
+        if (error instanceof MigrationRefused) throw error
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new EngineError(`the catalogue of ${names.length} table(s) could not be read: ${detail}`)
+      }
+    })
   }
 
   // --- schema ------------------------------------------------------------------------------
@@ -668,14 +733,20 @@ export class ClickHouseEngine {
   private async physicalFindings(
     layout: PhysicalLayout,
     keys: Readonly<Record<string, readonly string[]>>,
+    read?: CatalogueRows,
   ): Promise<PhysicalFinding[]> {
     const declared = declaredTables(layout, keys)
     if (declared.length === 0) return []
     const tables = declared.map((entry) => literal(entry.table)).join(', ')
-    const described = await this.query(
-      'SELECT name, sorting_key, partition_key FROM system.tables ' +
-        `WHERE database = currentDatabase() AND name IN (${tables})`,
-    )
+    const described = read !== undefined && declared.every((entry) => read.names.has(entry.table))
+      ? declared.flatMap((entry) => {
+        const row = read.tables.get(entry.table)
+        return row === undefined ? [] : [row]
+      })
+      : await this.query(
+        'SELECT name, sorting_key, partition_key FROM system.tables ' +
+          `WHERE database = currentDatabase() AND name IN (${tables})`,
+      )
     const keysFound = new Map<string, readonly [string, string]>()
     for (const row of described) {
       keysFound.set(String(row['name']), [String(row['sorting_key']), String(row['partition_key'])])
@@ -781,7 +852,7 @@ export class ClickHouseEngine {
     return findings
   }
 
-  private async verifySchema(layout: PhysicalLayout): Promise<void> {
+  private async verifySchema(layout: PhysicalLayout, read?: CatalogueRows): Promise<void> {
     const expected = new Map<string, Record<string, string>>()
     for (const [entity, table] of Object.entries(layout.tables)) {
       expected.set(table, layout.columns[entity] ?? {})
@@ -795,10 +866,12 @@ export class ClickHouseEngine {
     // (`js/incomplete-sanitization`), which is the same finding as the module docstring's rule
     // about quoting identifiers in one place, arriving one level down.
     const list = names.map(literal).join(', ')
-    const rows = await this.query(
-      `SELECT table, name, type FROM system.columns WHERE database = currentDatabase() ` +
-        `AND table IN (${list})`,
-    )
+    const rows = read !== undefined && names.every((name) => read.names.has(name))
+      ? names.flatMap((name) => read.columns.get(name) ?? [])
+      : await this.query(
+        `SELECT table, name, type FROM system.columns WHERE database = currentDatabase() ` +
+          `AND table IN (${list})`,
+      )
     const found = new Map<string, Map<string, string>>()
     for (const row of rows) {
       const table = String(row['table'])
@@ -1291,3 +1364,14 @@ export function literal(value: unknown): string {
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+
+/** What one read of the catalogue holds (`ClickHouseEngine.catalogue`), by table name. */
+interface CatalogueRows {
+  readonly names: ReadonlySet<string>
+  readonly database: readonly Row[]
+  /** `name, identity, engine, definition, sorting_key, partition_key` of each table found. */
+  readonly tables: ReadonlyMap<string, Row>
+  /** `table, name, type, default_kind, default_expression` of each column, by table. */
+  readonly columns: ReadonlyMap<string, readonly Row[]>
+}
+

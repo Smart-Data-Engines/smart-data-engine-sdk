@@ -29,7 +29,7 @@
  * one of them would be a dependency they inherit and a version conflict they may have to resolve.
  */
 
-import { EPOCH_COLUMN } from '../generation.js'
+import { EPOCH_COLUMN, type Catalogue } from '../generation.js'
 import { emit } from '../events.js'
 import type { EventSink } from '../events.js'
 import { isIP } from 'node:net'
@@ -53,7 +53,7 @@ import type { Row } from '../session.js'
 import { keyColumns, sameWidth } from '../migration.js'
 import { Timestamp } from '../timestamp.js'
 import { WriteFence } from '../write-fence.js'
-import { PostgresFences, fenceIO } from './_write-fences.js'
+import { PostgresFences, fenceIO, postgresFenceMetadata } from './_write-fences.js'
 import { verifyPeerIdentity } from './_tls-peer-identity.js'
 
 // Bound from the one definition in schema.ts, so that DDL and DML cannot disagree about how an
@@ -178,6 +178,47 @@ function datum(value: unknown): unknown {
 interface QueryResultLike {
   readonly rows: readonly Record<string, unknown>[]
   readonly fields: readonly { readonly name: string; readonly dataTypeID: number }[]
+}
+
+// `pg_attribute` rather than `information_schema`, for `format_type`: the canonical spelling
+// *including* the modifier, which is the whole reason the schema check can compare types at all.
+const COLUMNS_IN_SCHEMA =
+  'SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) AS coltype ' +
+  'FROM pg_attribute a ' +
+  'JOIN pg_class c ON c.oid = a.attrelid ' +
+  'JOIN pg_namespace n ON n.oid = c.relnamespace ' +
+  'WHERE n.nspname = current_schema() AND c.relname = ANY($1) ' +
+  'AND a.attnum > 0 AND NOT a.attisdropped'
+
+const INDEXES_IN_SCHEMA =
+  'SELECT t.relname AS table_name, ic.relname AS index_name, i.indisprimary AS is_primary, ' +
+  'am.amname AS method, ' +
+  'ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(num, pos) ' +
+  'JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num ORDER BY k.pos) AS columns, ' +
+  'i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = i.indnatts AS simple ' +
+  'FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid ' +
+  'JOIN pg_class t ON t.oid = i.indrelid JOIN pg_am am ON am.oid = ic.relam ' +
+  'JOIN pg_namespace n ON n.oid = t.relnamespace ' +
+  'WHERE n.nspname = current_schema() AND t.relname = ANY($1)'
+
+/** What one read of the catalogue holds (`PostgresEngine.catalogue`), by table name. */
+interface CatalogueRows {
+  readonly names: ReadonlySet<string>
+  /** Through the search path: `identity, kind, inherits`. */
+  readonly kinds: ReadonlyMap<string, Row>
+  /** The write epoch column's `typed, required, generated, expression`. */
+  readonly epochs: ReadonlyMap<string, readonly Row[]>
+  /** Each CHECK constraint's `name, expression`. */
+  readonly constraints: ReadonlyMap<string, readonly Row[]>
+  /** In `current_schema()`: `relname, attname, coltype` of each column (`COLUMNS_IN_SCHEMA`). */
+  readonly columns: readonly Record<string, unknown>[]
+  /** In `current_schema()`: each index's row (`INDEXES_IN_SCHEMA`). */
+  readonly indexes: readonly Record<string, unknown>[]
+  /**
+   * `sameType`, asked of the server once a pair of spellings in this read: a `timestamptz` column
+   * is reported as `timestamp with time zone`, and asking once a column was a statement a table.
+   */
+  sameType(declared: string, reported: string): Promise<boolean>
 }
 
 interface ClientLike {
@@ -393,11 +434,103 @@ export class PostgresEngine {
 
   /** DDL capability; use a dedicated connection separate from application traffic. */
   writeFence(table: string, options: { projectId: string }): WriteFence {
-    return new WriteFence(new PostgresFences({
+    return new WriteFence(this.fences(), table, options)
+  }
+
+  private fences(): PostgresFences {
+    return new PostgresFences({
       query: (sql, values) => fenceIO(async () => (await this.run(sql, values)).rows),
       transaction: (body) => fenceIO(async () => { await this.transaction(body) }),
       busy: () => this.transactions > 0,
-    }), table, options)
+    })
+  }
+
+  /**
+   * One read of the catalogue for `tables` (format contract §7c): what an opening session checks of
+   * each - its columns, its indexes, its write fence - in five statements whatever their number,
+   * where a check by table sent five a table. Each name is resolved as the check by table resolves
+   * it: a fence through the search path, the schema in `current_schema()`; and the rows go through
+   * the same interpretation (`verifySchema`, `physicalFindings`, `postgresFenceMetadata`), so the
+   * answers and the refusals are theirs. A value the check holds for one call and this adapter
+   * never keeps: any other read here asks the engine again, and so does the read of a table the
+   * catalogue was not asked for.
+   */
+  async catalogue(tables: readonly string[]): Promise<Catalogue> {
+    const read = await this.readCatalogue(tables)
+    return {
+      validateSchema: (layout, options = {}) => this.usage.operation(async () => {
+        await this.verifySchema(layout, read)
+        return options.keys === undefined ? [] : this.physicalFindings(layout, options.keys, read)
+      }),
+      fenceMetadata: async (table) => {
+        if (!read.names.has(table)) return this.fences().metadata(table)
+        const kind = read.kinds.get(table)
+        const ordinary = kind !== undefined && kind['kind'] === 'r' && kind['inherits'] === false
+        return postgresFenceMetadata(
+          kind === undefined ? [] : [kind],
+          ordinary ? read.epochs.get(table) ?? [] : [],
+          ordinary ? read.constraints.get(table) ?? [] : [],
+        )
+      },
+    }
+  }
+
+  private async readCatalogue(tables: readonly string[]): Promise<CatalogueRows> {
+    const names = [...new Set(tables)].sort()
+    const quoted = new Map(names.map((name) => [QUOTE['postgres']!(name), name]))
+    const byName = (rows: readonly Record<string, unknown>[]): Map<string, Row[]> => {
+      const out = new Map<string, Row[]>()
+      for (const row of rows) {
+        const name = quoted.get(String(row['quoted'])) as string
+        out.set(name, [...(out.get(name) ?? []), row])
+      }
+      return out
+    }
+    return this.usage.operation(async () => {
+      try {
+        const list = [[...quoted.keys()]]
+        const kinds = byName((await this.run(
+          'SELECT q.name AS quoted, c.oid::text AS identity, c.relkind AS kind, EXISTS (SELECT 1 FROM pg_inherits i ' +
+            'WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherits FROM unnest($1::text[]) AS q(name) ' +
+            'JOIN pg_class c ON c.oid = to_regclass(q.name)', list,
+        )).rows)
+        const epochs = byName((await this.run(
+          "SELECT q.name AS quoted, a.atttypid='bigint'::regtype AS typed, a.attnotnull AS required, " +
+            'a.attgenerated AS generated, pg_get_expr(d.adbin,d.adrelid) AS expression ' +
+            'FROM unnest($1::text[]) AS q(name) JOIN pg_attribute a ON a.attrelid = to_regclass(q.name) ' +
+            'LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum ' +
+            'WHERE a.attname=$2 AND NOT a.attisdropped', [...list, EPOCH_COLUMN],
+        )).rows)
+        const constraints = byName((await this.run(
+          'SELECT q.name AS quoted, con.conname AS name, pg_get_constraintdef(con.oid) AS expression ' +
+            'FROM unnest($1::text[]) AS q(name) JOIN pg_constraint con ON con.conrelid = to_regclass(q.name) ' +
+            "WHERE con.contype='c'", list,
+        )).rows)
+        const columns = (await this.run(COLUMNS_IN_SCHEMA, [names])).rows
+        const indexes = (await this.run(INDEXES_IN_SCHEMA, [names])).rows
+        const types = new Map<string, boolean>()
+        return {
+          names: new Set(names),
+          kinds: new Map([...kinds].map(([name, rows]) => [name, rows[0] as Row])),
+          epochs,
+          constraints,
+          columns,
+          indexes,
+          sameType: async (declared, reported) => {
+            const pair = JSON.stringify([declared, reported])
+            let same = types.get(pair)
+            if (same === undefined) {
+              same = await this.sameType(declared, reported)
+              types.set(pair, same)
+            }
+            return same
+          },
+        }
+      } catch (error) {
+        if (error instanceof EngineError || error instanceof MigrationRefused) throw error
+        throw new EngineError(`the catalogue of ${names.length} table(s) could not be read: ${message(error)}`)
+      }
+    })
   }
 
   // --- schema ------------------------------------------------------------------------------
@@ -585,24 +718,17 @@ export class PostgresEngine {
   private async physicalFindings(
     layout: PhysicalLayout,
     keys: Readonly<Record<string, readonly string[]>>,
+    read?: CatalogueRows,
   ): Promise<PhysicalFinding[]> {
     const declared = declaredTables(layout, keys)
     if (declared.length === 0) return []
-    const result = await this.run(
-      'SELECT t.relname AS table_name, ic.relname AS index_name, i.indisprimary AS is_primary, ' +
-        'am.amname AS method, ' +
-        'ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(num, pos) ' +
-        'JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num ORDER BY k.pos) AS columns, ' +
-        'i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = i.indnatts AS simple ' +
-        'FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid ' +
-        'JOIN pg_class t ON t.oid = i.indrelid JOIN pg_am am ON am.oid = ic.relam ' +
-        'JOIN pg_namespace n ON n.oid = t.relnamespace ' +
-        'WHERE n.nspname = current_schema() AND t.relname = ANY($1)',
-      [declared.map((entry) => entry.table)],
-    )
+    const tables = new Set(declared.map((entry) => entry.table))
+    const rows = read !== undefined && [...tables].every((table) => read.names.has(table))
+      ? read.indexes.filter((row) => tables.has(String(row['table_name'])))
+      : (await this.run(INDEXES_IN_SCHEMA, [declared.map((entry) => entry.table)])).rows
     const primary = new Map<string, string[]>()
     const indexes = new Map<string, Map<string, { method: string; columns: string[]; simple: boolean }>>()
-    for (const row of result.rows) {
+    for (const row of rows) {
       const table = String(row['table_name'])
       const columns = (row['columns'] as unknown[]).map(String)
       if (row['is_primary'] === true) {
@@ -651,26 +777,18 @@ export class PostgresEngine {
     return findings
   }
 
-  private async verifySchema(layout: PhysicalLayout): Promise<void> {
+  private async verifySchema(layout: PhysicalLayout, read?: CatalogueRows): Promise<void> {
     const expected = new Map<string, Record<string, string>>()
     for (const [entity, table] of Object.entries(layout.tables)) {
       expected.set(table, layout.columns[entity] ?? {})
     }
     if (expected.size === 0) return
 
-    // `pg_attribute` rather than `information_schema`, for `format_type`: the canonical spelling
-    // *including* the modifier, which is the whole reason this can compare types at all.
-    const result = await this.run(
-      'SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) AS coltype ' +
-        'FROM pg_attribute a ' +
-        'JOIN pg_class c ON c.oid = a.attrelid ' +
-        'JOIN pg_namespace n ON n.oid = c.relnamespace ' +
-        'WHERE n.nspname = current_schema() AND c.relname = ANY($1) ' +
-        'AND a.attnum > 0 AND NOT a.attisdropped',
-      [[...expected.keys()].sort()],
-    )
+    const rows = read !== undefined && [...expected.keys()].every((table) => read.names.has(table))
+      ? read.columns.filter((row) => expected.has(String(row['relname'])))
+      : (await this.run(COLUMNS_IN_SCHEMA, [[...expected.keys()].sort()])).rows
     const found = new Map<string, Map<string, string>>()
-    for (const row of result.rows) {
+    for (const row of rows) {
       const table = String(row['relname'])
       const columns = found.get(table) ?? new Map<string, string>()
       columns.set(String(row['attname']), String(row['coltype']))
@@ -701,7 +819,7 @@ export class PostgresEngine {
       for (const column of Object.keys(columns).sort()) {
         const declared = columns[column] as string
         const reported = actual.get(column) as string
-        if (await this.sameType(declared, reported)) continue
+        if (await (read === undefined ? this.sameType(declared, reported) : read.sameType(declared, reported))) continue
         throw new EngineError(
           `${table}.${column} is '${reported}' and this map declares it '${declared}'. ` +
             `CREATE TABLE IF NOT EXISTS keeps a table of that name whatever shape it is in, and ` +

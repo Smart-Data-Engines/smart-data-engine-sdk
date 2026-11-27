@@ -16,7 +16,7 @@ import type { LogicalModel } from './model.js'
 import type { PhysicalFinding } from './physical.js'
 import { fingerprintOf, type GroupPlacement, type PhysicalLayout, type PlacementMap } from './placement.js'
 import type { Engine, Row } from './session.js'
-import type { WriteFence } from './write-fence.js'
+import { checkedFenceState, type FenceMetadata, type WriteFence } from './write-fence.js'
 
 export interface Fencable {
   writeFence(table: string, options: { projectId: string }): WriteFence
@@ -28,6 +28,24 @@ export interface Fencable {
     layout: PhysicalLayout,
     options?: { readonly keys?: Readonly<Record<string, readonly string[]>> },
   ): Promise<readonly PhysicalFinding[] | void>
+}
+
+/**
+ * One read of the catalogue of a binding's tables, for an opening session's check (format contract
+ * §7c): the schema check and each table's fence metadata, answered as the adapter's own checks
+ * answer them, from rows read once. A value of one check, never kept by the adapter.
+ */
+export interface Catalogue {
+  validateSchema(
+    layout: PhysicalLayout,
+    options?: { readonly keys?: Readonly<Record<string, readonly string[]>> },
+  ): Promise<readonly PhysicalFinding[] | void>
+  fenceMetadata(table: string): Promise<FenceMetadata>
+}
+
+/** An adapter that reads the catalogue of many tables at once (`Catalogue`). Optional. */
+export interface CatalogueReader {
+  catalogue(tables: readonly string[]): Promise<Catalogue>
 }
 
 export function checkMapProject(placement: PlacementMap, projectId: string | undefined): string | undefined {
@@ -111,6 +129,28 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
   if (model.version !== placement.modelVersion) {
     throw new MigrationRefused('the generation-bearing map names another session model')
   }
+  // One read of the catalogue a binding, where its adapter offers one: every table of its groups
+  // with a write generation, read when the check first reaches the binding, so a refusal comes where
+  // it came when each table was read on its own. The read is a value of this call alone.
+  const fenced = new Map<string, Set<string>>()
+  for (const spot of Object.values(placement.groups)) {
+    if (spot.writeEpoch === undefined) continue
+    for (const material of [spot.source, ...spot.derived]) {
+      const tables = fenced.get(material.engine) ?? new Set<string>()
+      for (const table of Object.values(material.layout.tables)) tables.add(table)
+      fenced.set(material.engine, tables)
+    }
+  }
+  const catalogues = new Map<string, Catalogue | null>()
+  const catalogueOf = async (name: string): Promise<Catalogue | null> => {
+    if (!catalogues.has(name)) {
+      const reader = engines[name] as Engine & Partial<CatalogueReader>
+      catalogues.set(name, typeof reader?.catalogue === 'function'
+        ? await reader.catalogue([...(fenced.get(name) ?? [])].sort())
+        : null)
+    }
+    return catalogues.get(name) ?? null
+  }
   for (const name of Object.keys(placement.groups).sort()) {
     const spot = placement.groups[name]!
     if (spot.writeEpoch === undefined) {
@@ -132,9 +172,17 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
         throw new MigrationRefused(`engine ${material.engine} does not implement write generations`)
       }
       const keys = keysOf(model, material.layout)
-      findings.push(...((await engine.validateSchema(material.layout, { keys })) ?? []))
+      const catalogue = await catalogueOf(material.engine)
+      findings.push(...((await (catalogue === null
+        ? engine.validateSchema(material.layout, { keys })
+        : catalogue.validateSchema(material.layout, { keys }))) ?? []))
       for (const table of Object.values(material.layout.tables).sort()) {
-        const state = await engine.writeFence(table, { projectId: project }).state()
+        // The fence is made either way: it refuses a name it cannot fence (the library's own
+        // tables) before any read, and the catalogue stands in only for its reads.
+        const fence = engine.writeFence(table, { projectId: project })
+        const state = catalogue === null
+          ? await fence.state()
+          : checkedFenceState(await catalogue.fenceMetadata(table), project)
         if (!state.complete || state.epoch !== spot.writeEpoch) {
           throw new MigrationRefused(`the write generation for ${name} is not active in ${material.engine}; ` +
             'provision the signed map or load the current map before opening a session')

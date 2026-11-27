@@ -122,6 +122,27 @@ def validate_generations(
     assert local_project is not None
     if model.version != placement.model_version:
         raise MigrationRefused("the generation-bearing map names another session model")
+    from .write_fence import checked_fence_state  # write_fence reads this module's constants
+
+    # One read of the catalogue a binding, where its adapter offers one (`catalogue`): every table
+    # of its groups with a write generation, read when the check first reaches the binding, so a
+    # refusal comes where it came when each table was read on its own. The read is a value of this
+    # call alone, never the adapter's.
+    fenced: dict[str, set[str]] = {}
+    for spot in placement.groups.values():
+        if spot.write_epoch is not None:
+            for material in spot.all():
+                fenced.setdefault(material.engine, set()).update(material.layout.tables.values())
+    catalogues: dict[str, Any] = {}
+
+    def catalogue_of(engine_name: str) -> Any:
+        if engine_name not in catalogues:
+            reader = getattr(engines[engine_name], "catalogue", None)
+            catalogues[engine_name] = (
+                reader(sorted(fenced[engine_name])) if callable(reader) else None
+            )
+        return catalogues[engine_name]
+
     for name in sorted(placement.groups):
         spot = placement.groups[name]
         if spot.write_epoch is None:
@@ -144,16 +165,19 @@ def validate_generations(
                     f"engine {material.engine} does not implement write generations"
                 )
             keys = {entity: model.entity(entity).key for entity in material.layout.tables}
-            findings.extend(
-                cast(Fencable, engines[material.engine]).validate_schema(
-                    material.layout, keys=keys
-                )
-            )
+            catalogue = catalogue_of(material.engine)
+            checked = cast(Fencable, engines[material.engine]) if catalogue is None else catalogue
+            findings.extend(checked.validate_schema(material.layout, keys=keys))
             for table in sorted(material.layout.tables.values()):
+                # The fence is made either way: it refuses a name it cannot fence (the library's
+                # own tables) before any read, and the catalogue stands in only for its reads.
+                fence = cast(Fencable, engines[material.engine]).write_fence(
+                    table, project_id=local_project
+                )
                 state = (
-                    cast(Fencable, engines[material.engine])
-                    .write_fence(table, project_id=local_project)
-                    .state()
+                    fence.state()
+                    if catalogue is None
+                    else checked_fence_state(catalogue.fence_metadata(table), local_project)
                 )
                 if not state.complete or state.epoch != spot.write_epoch:
                     raise MigrationRefused(

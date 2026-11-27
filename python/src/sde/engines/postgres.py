@@ -20,7 +20,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .._usage import UsageGate, guarded
@@ -41,9 +41,9 @@ from ..physical import DeclaredTable, PhysicalFinding, declared_tables
 from ..placement import BACKFILL_TABLE, WATERMARK_TABLE, PhysicalLayout
 from ..query import ReadColumn, ReadPlan, read_row, read_sql, summary_sql
 from ..schema import QUOTE, copy_statements, schema_statements
-from ..write_fence import WriteFence
+from ..write_fence import FenceMetadata, WriteFence
 from ._transport import loopback
-from ._write_fences import PostgresFences
+from ._write_fences import PostgresFences, postgres_fence_metadata
 
 __all__ = ["PostgresEngine"]
 
@@ -126,6 +126,33 @@ def _refuse_plaintext_elsewhere(psycopg: Any, dsn: str) -> None:
             "DSN: sslmode=verify-full (with sslrootcert for a private CA), or sslmode=disable if "
             "plaintext is intended"
         )
+
+
+# `pg_attribute` rather than `information_schema`, for `format_type`: the canonical spelling
+# *including* the modifier, which is the whole reason the schema check can compare types.
+_COLUMNS_IN_SCHEMA = (
+    "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) "
+    "FROM pg_attribute a "
+    "JOIN pg_class c ON c.oid = a.attrelid "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE n.nspname = current_schema() AND c.relname = ANY(%s) "
+    "AND a.attnum > 0 AND NOT a.attisdropped"
+)
+_INDEXES_IN_SCHEMA = (
+    "SELECT t.relname, ic.relname, i.indisprimary, am.amname, "
+    "ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY k(num, pos) "
+    "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num "
+    "ORDER BY k.pos), "
+    "i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = i.indnatts, "
+    "i.indisunique, i.indisvalid AND i.indisready, "
+    "ARRAY(SELECT coalesce(co.collname, '') FROM unnest(i.indcollation) "
+    "WITH ORDINALITY k(oid, pos) LEFT JOIN pg_collation co ON co.oid = k.oid "
+    "ORDER BY k.pos) "
+    "FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid "
+    "JOIN pg_class t ON t.oid = i.indrelid JOIN pg_am am ON am.oid = ic.relam "
+    "JOIN pg_namespace n ON n.oid = t.relnamespace "
+    "WHERE n.nspname = current_schema() AND t.relname = ANY(%s)"
+)
 
 
 class PostgresEngine:
@@ -417,6 +444,69 @@ class PostgresEngine:
                     raise EngineError(f"schema statement failed: {statement}: {exc}") from exc
 
     @guarded
+    def catalogue(self, tables: Sequence[str]) -> PostgresCatalogue:
+        """One read of the catalogue for ``tables``: what an opening session checks of each - its
+        columns, its indexes, its write fence - in five statements whatever their number, where a
+        check by table sent five a table. Each name is resolved as the check by table resolves it:
+        a fence through the search path, the schema in ``current_schema()``. A value the check
+        holds for one call and this adapter never keeps: any other read here asks the engine
+        again."""
+        names = sorted(set(tables))
+        quoted = {_quote(name): name for name in names}
+        try:
+            return self._catalogue(names, quoted)
+        except (EngineError, MigrationRefused):
+            raise
+        except Exception as exc:
+            raise EngineError(
+                f"the catalogue of {len(names)} table(s) could not be read: {exc}"
+            ) from exc
+
+    def _catalogue(self, names: list[str], quoted: dict[str, str]) -> PostgresCatalogue:
+        with self._cx.cursor() as cur:
+            cur.execute(
+                "SELECT q.name, c.oid::text, c.relkind, EXISTS (SELECT 1 FROM pg_inherits i "
+                "WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) FROM unnest(%s::text[]) AS q(name) "
+                "JOIN pg_class c ON c.oid = to_regclass(q.name)",
+                [sorted(quoted)],
+            )
+            kinds = {quoted[str(row[0])]: tuple(row[1:]) for row in cur.fetchall()}
+            cur.execute(
+                "SELECT q.name, a.atttypid='bigint'::regtype, a.attnotnull, a.attgenerated, "
+                "pg_get_expr(d.adbin,d.adrelid) FROM unnest(%s::text[]) AS q(name) "
+                "JOIN pg_attribute a ON a.attrelid = to_regclass(q.name) "
+                "LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum "
+                "WHERE a.attname=%s AND NOT a.attisdropped",
+                [sorted(quoted), EPOCH_COLUMN],
+            )
+            epochs: dict[str, list[tuple[Any, ...]]] = {}
+            for row in cur.fetchall():
+                epochs.setdefault(quoted[str(row[0])], []).append(tuple(row[1:]))
+            cur.execute(
+                "SELECT q.name, con.conname, pg_get_constraintdef(con.oid) "
+                "FROM unnest(%s::text[]) AS q(name) "
+                "JOIN pg_constraint con ON con.conrelid = to_regclass(q.name) "
+                "WHERE con.contype='c'",
+                [sorted(quoted)],
+            )
+            constraints: dict[str, list[tuple[Any, ...]]] = {}
+            for row in cur.fetchall():
+                constraints.setdefault(quoted[str(row[0])], []).append(tuple(row[1:]))
+            cur.execute(_COLUMNS_IN_SCHEMA, [names])
+            columns = [tuple(row) for row in cur.fetchall()]
+            cur.execute(_INDEXES_IN_SCHEMA, [names])
+            indexes = [tuple(row) for row in cur.fetchall()]
+        return PostgresCatalogue(
+            engine=self,
+            names=frozenset(names),
+            kinds=kinds,
+            epochs=epochs,
+            constraints=constraints,
+            columns=columns,
+            indexes=indexes,
+        )
+
+    @guarded
     def validate_schema(
         self, layout: PhysicalLayout, *, keys: Mapping[str, Sequence[str]] | None = None
     ) -> tuple[PhysicalFinding, ...]:
@@ -425,7 +515,10 @@ class PostgresEngine:
         return () if keys is None else self._physical_findings(layout, keys)
 
     def _physical_findings(
-        self, layout: PhysicalLayout, keys: Mapping[str, Sequence[str]]
+        self,
+        layout: PhysicalLayout,
+        keys: Mapping[str, Sequence[str]],
+        catalogue: PostgresCatalogue | None = None,
     ) -> tuple[PhysicalFinding, ...]:
         """Primary key order and each declared index's method and columns, from ``pg_index``.
 
@@ -445,24 +538,12 @@ class PostgresEngine:
         if not declared:
             return ()
         tables = [entry.table for entry in declared]
-        with self._cx.cursor() as cur:
-            cur.execute(
-                "SELECT t.relname, ic.relname, i.indisprimary, am.amname, "
-                "ARRAY(SELECT a.attname FROM unnest(i.indkey) WITH ORDINALITY k(num, pos) "
-                "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.num "
-                "ORDER BY k.pos), "
-                "i.indpred IS NULL AND i.indexprs IS NULL AND i.indnkeyatts = i.indnatts, "
-                "i.indisunique, i.indisvalid AND i.indisready, "
-                "ARRAY(SELECT coalesce(co.collname, '') FROM unnest(i.indcollation) "
-                "WITH ORDINALITY k(oid, pos) LEFT JOIN pg_collation co ON co.oid = k.oid "
-                "ORDER BY k.pos) "
-                "FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid "
-                "JOIN pg_class t ON t.oid = i.indrelid JOIN pg_am am ON am.oid = ic.relam "
-                "JOIN pg_namespace n ON n.oid = t.relnamespace "
-                "WHERE n.nspname = current_schema() AND t.relname = ANY(%s)",
-                [tables],
-            )
-            rows = cur.fetchall()
+        if catalogue is not None and catalogue.names >= set(tables):
+            rows: Sequence[Any] = [row for row in catalogue.indexes if row[0] in tables]
+        else:
+            with self._cx.cursor() as cur:
+                cur.execute(_INDEXES_IN_SCHEMA, [tables])
+                rows = cur.fetchall()
         primary: dict[str, tuple[str, ...]] = {}
         primary_index: dict[str, str] = {}
         indexes: dict[str, dict[str, tuple[str, tuple[str, ...], bool, bool, bool]]] = {}
@@ -577,7 +658,9 @@ class PostgresEngine:
                         remedy=_TEXT_COLLATION_REMEDY,
                     )
 
-    def _verify_schema(self, layout: PhysicalLayout) -> None:
+    def _verify_schema(
+        self, layout: PhysicalLayout, catalogue: PostgresCatalogue | None = None
+    ) -> None:
         """Check that what exists is what the map describes, because IF NOT EXISTS does not.
 
         `CREATE TABLE IF NOT EXISTS` accepts a table of that name whatever shape it is in, so a
@@ -610,21 +693,15 @@ class PostgresEngine:
         if not expected:
             return
 
-        with self._cx.cursor() as cur:
-            # `pg_attribute` rather than `information_schema`, for `format_type`: the canonical
-            # spelling *including* the modifier, which is the whole reason this can compare types.
-            cur.execute(
-                "SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod) "
-                "FROM pg_attribute a "
-                "JOIN pg_class c ON c.oid = a.attrelid "
-                "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                "WHERE n.nspname = current_schema() AND c.relname = ANY(%s) "
-                "AND a.attnum > 0 AND NOT a.attisdropped",
-                [sorted(expected)],
-            )
-            found: dict[str, dict[str, str]] = {}
-            for table_name, column_name, column_type in cur.fetchall():
-                found.setdefault(str(table_name), {})[str(column_name)] = str(column_type)
+        if catalogue is not None and catalogue.names >= set(expected):
+            rows: Sequence[Any] = [row for row in catalogue.columns if row[0] in expected]
+        else:
+            with self._cx.cursor() as cur:
+                cur.execute(_COLUMNS_IN_SCHEMA, [sorted(expected)])
+                rows = cur.fetchall()
+        found: dict[str, dict[str, str]] = {}
+        for table_name, column_name, column_type in rows:
+            found.setdefault(str(table_name), {})[str(column_name)] = str(column_type)
 
         for table, columns in sorted(expected.items()):
             actual = found.get(table)
@@ -646,7 +723,11 @@ class PostgresEngine:
                 )
             for column, declared in sorted(columns.items()):
                 reported = actual[column]
-                if self._same_type(declared, reported):
+                if (
+                    self._same_type(declared, reported)
+                    if catalogue is None
+                    else catalogue.same_type(declared, reported)
+                ):
                     continue
                 raise EngineError(
                     f"{table}.{column} is {reported!r} and this map declares it {declared!r}. "
@@ -1466,3 +1547,59 @@ class PostgresEngine:
                         self._unusable = True
                 except Exception:
                     self._unusable = True
+
+
+@dataclass(frozen=True)
+class PostgresCatalogue:
+    """What one read of the catalogue says of a set of tables, for the check of an opening session
+    (format contract §7c): each table's columns, indexes and fence, read once (:meth:`
+    PostgresEngine.catalogue`). It answers as the engine's own checks do, from these rows; a table
+    it was not asked for is checked against the engine."""
+
+    engine: PostgresEngine
+    names: frozenset[str]
+    kinds: Mapping[str, tuple[Any, ...]]
+    """By name, through the search path: ``oid, relkind, inherits``."""
+    epochs: Mapping[str, Sequence[tuple[Any, ...]]]
+    """By name: the write epoch column's ``bigint, NOT NULL, generated, default``."""
+    constraints: Mapping[str, Sequence[tuple[Any, ...]]]
+    """By name: each CHECK constraint's ``name, definition``."""
+    columns: Sequence[tuple[Any, ...]]
+    """In ``current_schema()``: ``table, column, type`` of each column."""
+    indexes: Sequence[tuple[Any, ...]]
+    """In ``current_schema()``: each index's row, as the schema check reads it."""
+    types: dict[tuple[str, str], bool] = field(default_factory=dict, compare=False)
+    """The server's answer to each pair of type spellings asked: a ``timestamptz`` column is
+    reported as ``timestamp with time zone``, and asking once a column was a statement a table."""
+
+    def same_type(self, declared: str, reported: str) -> bool:
+        """:meth:`PostgresEngine._same_type`, asked of the server once a pair in this read."""
+        pair = (declared, reported)
+        if pair not in self.types:
+            self.types[pair] = self.engine._same_type(declared, reported)
+        return self.types[pair]
+
+    def validate_schema(
+        self, layout: PhysicalLayout, *, keys: Mapping[str, Sequence[str]] | None = None
+    ) -> tuple[PhysicalFinding, ...]:
+        """What :meth:`PostgresEngine.validate_schema` answers for ``layout``, from this read."""
+        with self.engine._usage.operation():
+            self.engine._verify_schema(layout, catalogue=self)
+            return (
+                () if keys is None else self.engine._physical_findings(layout, keys, catalogue=self)
+            )
+
+    def fence_metadata(self, table: str) -> FenceMetadata:
+        """What the table's fence backend answers for ``table``, from this read."""
+        backend = PostgresFences(self.engine._cx)  # refuses a connection that is not autocommit
+        if table not in self.names:
+            with self.engine._usage.operation():
+                return backend.metadata(table)
+        kind = self.kinds.get(table)
+        rows = [] if kind is None else [kind]
+        ordinary = kind is not None and kind[1] == "r" and not kind[2]
+        return postgres_fence_metadata(
+            rows,
+            self.epochs.get(table, []) if ordinary else [],
+            self.constraints.get(table, []) if ordinary else [],
+        )

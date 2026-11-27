@@ -24,6 +24,61 @@ function held(metadata: FenceMetadata, projectId: string, hold: string): void {
   }
 }
 
+/**
+ * A PostgreSQL table's fence metadata from what the catalogue says of it: its `identity, kind,
+ * inherits` (one row, or none), its write epoch column's `typed, required, generated, expression`,
+ * and its CHECK constraints' `name, expression`. Shared by the fence backend, which reads them for
+ * one table, and by an opening session's one read of the catalogue.
+ */
+export function postgresFenceMetadata(
+  rows: readonly Row[], columns: readonly Row[], constraints: readonly Row[],
+): FenceMetadata {
+  if (rows.length !== 1) throw new EngineError('write-fence table does not exist')
+  const row = rows[0] as Row
+  if (row['kind'] !== 'r' || row['inherits'] !== false) {
+    throw new MigrationRefused('write fences support ordinary PostgreSQL tables without inheritance')
+  }
+  const column = columns[0]
+  const valid = column !== undefined && column['typed'] === true && column['required'] === true &&
+    column['generated'] === '' && (column['expression'] === '0' || column['expression'] === "'0'::bigint")
+  return {
+    identity: String(row['identity']), column: valid ? 'valid' : columns.length > 0 ? 'conflict' : 'absent',
+    constraints: Object.fromEntries(constraints.map((item) => [String(item['name']), String(item['expression'])])),
+  }
+}
+
+/**
+ * A ClickHouse table's fence metadata from what the catalogue says of it: the database's `engine`,
+ * the table's `identity, engine, definition` (one row, or none), and its write epoch column's `type,
+ * default_kind, default_expression`. Shared as `postgresFenceMetadata` is.
+ */
+export function clickhouseFenceMetadata(
+  databases: readonly Row[], rows: readonly Row[], columns: readonly Row[],
+): FenceMetadata {
+  if (databases.length !== 1 || databases[0]?.['engine'] !== 'Atomic') {
+    throw new MigrationRefused('write fences require a local Atomic ClickHouse database')
+  }
+  if (rows.length !== 1) {
+    throw new EngineError('write-fence table does not exist or is detached; resume the same operation')
+  }
+  const row = rows[0] as Row
+  if (row['engine'] !== 'MergeTree' && row['engine'] !== 'ReplacingMergeTree') {
+    throw new MigrationRefused('write fences support local MergeTree and ReplacingMergeTree tables')
+  }
+  const column = columns[0]
+  const valid = columns.length === 1 && column?.['type'] === 'Int64' &&
+    column['default_kind'] === 'DEFAULT' && column['default_expression'] === '0'
+  const constraints: Record<string, string> = {}
+  const pattern = /^\s*CONSTRAINT\s+[`"]?(__sde_f_[A-Za-z0-9_]+)[`"]?\s+CHECK\s+([^\n]+)/gm
+  for (const match of String(row['definition']).matchAll(pattern)) {
+    constraints[match[1] as string] = (match[2] as string).trimEnd().replace(/,$/, '')
+  }
+  return {
+    identity: String(row['identity']), column: valid ? 'valid' : columns.length > 0 ? 'conflict' : 'absent',
+    constraints,
+  }
+}
+
 export class PostgresFences implements FenceBackend {
   private readonly quote = QUOTE['postgres'] as (name: string) => string
   constructor(private readonly transport: PgTransport) {}
@@ -33,34 +88,26 @@ export class PostgresFences implements FenceBackend {
     }
   }
   async metadata(table: string): Promise<FenceMetadata> {
+    // The same statements, in the same order, as before the interpretation was shared: none after
+    // the one that settles a refusal.
     const quoted = this.quote(table)
     const rows = await this.transport.query(
       'SELECT c.oid::text AS identity, c.relkind AS kind, EXISTS (SELECT 1 FROM pg_inherits i ' +
       'WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) AS inherits FROM pg_class c ' +
       'WHERE c.oid=to_regclass($1)', [quoted],
     )
-    if (rows.length !== 1) throw new EngineError('write-fence table does not exist')
-    const row = rows[0] as Row
-    if (row['kind'] !== 'r' || row['inherits'] !== false) {
-      throw new MigrationRefused('write fences support ordinary PostgreSQL tables without inheritance')
-    }
-    const columns = await this.transport.query(
+    const ordinary = rows.length === 1 && rows[0]?.['kind'] === 'r' && rows[0]?.['inherits'] === false
+    const columns = ordinary ? await this.transport.query(
       "SELECT a.atttypid='bigint'::regtype AS typed, a.attnotnull AS required, " +
       'a.attgenerated AS generated, pg_get_expr(d.adbin,d.adrelid) AS expression FROM pg_attribute a ' +
       'LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum ' +
       'WHERE a.attrelid=to_regclass($1) AND a.attname=$2 AND NOT a.attisdropped', [quoted, EPOCH_COLUMN],
-    )
-    const column = columns[0]
-    const valid = column !== undefined && column['typed'] === true && column['required'] === true &&
-      column['generated'] === '' && (column['expression'] === '0' || column['expression'] === "'0'::bigint")
-    const constraints = await this.transport.query(
+    ) : []
+    const constraints = ordinary ? await this.transport.query(
       "SELECT conname AS name, pg_get_constraintdef(oid) AS expression FROM pg_constraint " +
       "WHERE conrelid=to_regclass($1) AND contype='c'", [quoted],
-    )
-    return {
-      identity: String(row['identity']), column: valid ? 'valid' : columns.length > 0 ? 'conflict' : 'absent',
-      constraints: Object.fromEntries(constraints.map((item) => [String(item['name']), String(item['expression'])])),
-    }
+    ) : []
+    return postgresFenceMetadata(rows, columns, constraints)
   }
   async addColumn(table: string): Promise<void> {
     this.idle()
@@ -118,33 +165,16 @@ export class ClickHouseFences implements FenceBackend {
       'WHERE database=currentDatabase() AND name=' + this.transport.literal(table))
   }
   async metadata(table: string): Promise<FenceMetadata> {
+    // The same statements, in the same order, as before the interpretation was shared: none after
+    // the one that settles a refusal.
     const databases = await this.transport.query('SELECT engine FROM system.databases WHERE name=currentDatabase()')
-    if (databases.length !== 1 || databases[0]?.['engine'] !== 'Atomic') {
-      throw new MigrationRefused('write fences require a local Atomic ClickHouse database')
-    }
-    const rows = await this.table(table)
-    if (rows.length !== 1) {
-      throw new EngineError('write-fence table does not exist or is detached; resume the same operation')
-    }
-    const row = rows[0] as Row
-    if (row['engine'] !== 'MergeTree' && row['engine'] !== 'ReplacingMergeTree') {
-      throw new MigrationRefused('write fences support local MergeTree and ReplacingMergeTree tables')
-    }
-    const columns = await this.transport.query('SELECT type, default_kind, default_expression FROM system.columns ' +
+    const atomic = databases.length === 1 && databases[0]?.['engine'] === 'Atomic'
+    const rows = atomic ? await this.table(table) : []
+    const fenced = rows.length === 1 && (rows[0]?.['engine'] === 'MergeTree' || rows[0]?.['engine'] === 'ReplacingMergeTree')
+    const columns = fenced ? await this.transport.query('SELECT type, default_kind, default_expression FROM system.columns ' +
       'WHERE database=currentDatabase() AND table=' + this.transport.literal(table) +
-      ' AND name=' + this.transport.literal(EPOCH_COLUMN))
-    const column = columns[0]
-    const valid = columns.length === 1 && column?.['type'] === 'Int64' &&
-      column['default_kind'] === 'DEFAULT' && column['default_expression'] === '0'
-    const constraints: Record<string, string> = {}
-    const pattern = /^\s*CONSTRAINT\s+[`"]?(__sde_f_[A-Za-z0-9_]+)[`"]?\s+CHECK\s+([^\n]+)/gm
-    for (const match of String(row['definition']).matchAll(pattern)) {
-      constraints[match[1] as string] = (match[2] as string).trimEnd().replace(/,$/, '')
-    }
-    return {
-      identity: String(row['identity']), column: valid ? 'valid' : columns.length > 0 ? 'conflict' : 'absent',
-      constraints,
-    }
+      ' AND name=' + this.transport.literal(EPOCH_COLUMN)) : []
+    return clickhouseFenceMetadata(databases, rows, columns)
   }
   async addColumn(table: string): Promise<void> {
     await this.transport.command(`ALTER TABLE ${this.quote(table)} ADD COLUMN IF NOT EXISTS ` +

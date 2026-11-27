@@ -93,6 +93,22 @@ export class FenceState {
   }
 }
 
+/**
+ * A table's fence state from its metadata, refused when it is another project's or its write epoch
+ * column has another definition: what `WriteFence.state` answers, and what an opening session's one
+ * read of the catalogue answers for each table without a fence object.
+ */
+export function checkedFenceState(metadata: FenceMetadata, projectId: string): FenceState {
+  const state = fenceState(metadata)
+  if (state.projectId !== undefined && state.projectId !== projectId) {
+    throw new MigrationRefused('the write fence belongs to another project')
+  }
+  if (state.column === 'conflict') {
+    throw new MigrationRefused('the reserved write-epoch column has an incompatible definition')
+  }
+  return state
+}
+
 export function fenceState(metadata: FenceMetadata): FenceState {
   const owners: string[] = [], minima: number[] = [], maxima: number[] = [], holds: string[] = [], retired: string[] = []
   for (const name of Object.keys(metadata.constraints).sort()) {
@@ -146,14 +162,7 @@ export class WriteFence {
   }
 
   async state(): Promise<FenceState> {
-    const state = fenceState(await this.backend.metadata(this.table))
-    if (state.projectId !== undefined && state.projectId !== this.projectId) {
-      throw new MigrationRefused('the write fence belongs to another project')
-    }
-    if (state.column === 'conflict') {
-      throw new MigrationRefused('the reserved write-epoch column has an incompatible definition')
-    }
-    return state
+    return checkedFenceState(await this.backend.metadata(this.table), this.projectId)
   }
   private async ready(): Promise<FenceState> {
     return complete(await this.state())
