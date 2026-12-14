@@ -464,7 +464,9 @@ def test_a_read_cancelled_or_cut_short_raises_and_a_refused_one_is_read_by_table
         sde.prepare_schema(model, placement, {"e": engine}, project_id=PROJECT)
         if dialect == "postgres":
             stops: list[BaseException] = [
-                psycopg.errors.QueryCanceled("canceling statement due to user request")
+                psycopg.errors.QueryCanceled("canceling statement due to user request"),
+                psycopg.OperationalError("read failed before a server response"),
+                psycopg.InterfaceError("driver error without a SQLSTATE"),
             ]
         else:
             stops = [

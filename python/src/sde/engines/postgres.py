@@ -466,6 +466,12 @@ class PostgresEngine:
             return self._catalogue(names, quoted)
         except self._psycopg.Error as exc:
             state = exc.sqlstate or ""
+            # A local driver failure can precede a change in connection status. The
+            # one expected pre-send refusal is psycopg adapting a name with NUL.
+            if not state and not (
+                isinstance(exc, self._psycopg.DataError) and any("\0" in name for name in names)
+            ):
+                raise
             if self._cx.broken or self._cx.closed or state.startswith(("08", "57")):
                 raise
             return None

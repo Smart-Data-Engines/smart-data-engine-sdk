@@ -301,7 +301,7 @@ const INDEXES = 'FROM system.data_skipping_indices WHERE database = currentDatab
 /** A server's refusal as the adapters see one: a PostgreSQL SQLSTATE or a ClickHouse code. */
 function refusal(dialect: Dialect, code: string | number, message: string): Error {
   const error = new Error(message)
-  if (dialect === 'postgres') Object.assign(error, { code })
+  if (dialect === 'postgres') Object.assign(error, { code, severity: 'ERROR' })
   else Object.assign(error, { clickhouseCode: code })
   return error
 }
@@ -320,19 +320,22 @@ describe.skipIf(!LIVE)('a read of the catalogue that fails', () => {
       const stops = dialect === 'postgres'
         ? [refusal(dialect, '57014', 'canceling statement due to user request'),
           refusal(dialect, '57P01', 'terminating connection due to administrator command'),
-          refusal(dialect, '08006', 'connection failure')]
+          refusal(dialect, '08006', 'connection failure'),
+          Object.assign(new Error('read failed'), { code: 'ECONNRESET' }),
+          Object.assign(new Error('write failed'), { code: 'EPIPE' })]
         : [refusal(dialect, 394, 'Code: 394. DB::Exception: Query was cancelled'), new Error('socket hang up')]
       for (const stop of stops) {
         await expect(failing(engine, READ[dialect], stop, () => Session.open(model, placement, { e: engine }, { projectId: PROJECT })))
           .rejects.toBe(stop)
       }
-      if (dialect === 'clickhouse') {
-        const refused = refusal(dialect, 396, 'Code: 396. DB::Exception: Limit for result exceeded')
-        const [session, sent] = await failing(engine, READ[dialect], refused,
-          () => Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
-        await session.close()
-        expect(sent.filter((sql) => sql.includes('FROM system.columns')).length).toBeGreaterThanOrEqual(4)
-      }
+      const refused = dialect === 'postgres'
+        ? refusal(dialect, '42501', 'permission denied')
+        : refusal(dialect, 396, 'Code: 396. DB::Exception: Limit for result exceeded')
+      const [session, sent] = await failing(engine, READ[dialect], refused,
+        () => Session.open(model, placement, { e: engine }, { projectId: PROJECT }))
+      await session.close()
+      const columns = dialect === 'postgres' ? 'FROM pg_attribute a' : 'FROM system.columns'
+      expect(sent.filter((sql) => sql.includes(columns)).length).toBeGreaterThanOrEqual(4)
     })
   }, 300_000)
 

@@ -89,6 +89,11 @@ class ServerError : public std::exception {
       : message_(std::move(message)), sqlstate_(std::move(sqlstate)) {}
   [[nodiscard]] const char* what() const noexcept override { return message_.c_str(); }
   [[nodiscard]] const std::string& sqlstate() const noexcept { return sqlstate_; }
+  /// Only a statement refusal allows the catalogue check to proceed table by table.
+  [[nodiscard]] bool statement_refused() const noexcept {
+    // libpq can report a local failure without a server SQLSTATE.
+    return sqlstate_.size() == 5 && !sqlstate_.starts_with("08") && !sqlstate_.starts_with("57");
+  }
   /// The class psycopg raises for this SQLSTATE (`UniqueViolation`), which the reference logs.
   [[nodiscard]] std::string_view class_name() const noexcept;
 

@@ -422,8 +422,7 @@ std::unique_ptr<Catalogue> PostgresEngine::catalogue(const std::vector<std::stri
     // the check by table's first statement's to report, in its words. Any other refusal of a
     // statement of the read - a name the server cannot take as text, say - is no read: the check
     // goes table by table, and the refusal meets it where it met it.
-    if (connection_->lost() || error.sqlstate().starts_with("08") ||
-        error.sqlstate().starts_with("57")) {
+    if (connection_->lost() || !error.statement_refused()) {
       throw EngineError("reading the schema failed: " + explain(error.what()));
     }
     return nullptr;

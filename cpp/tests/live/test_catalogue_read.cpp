@@ -31,6 +31,7 @@
 #ifdef SDE_LIVE_POSTGRES
 #include <libpq-fe.h>
 
+#include "engines/postgres/connection.hpp"
 #include "live/statement_counter.hpp"
 #endif
 #ifdef SDE_LIVE_CLICKHOUSE
@@ -424,6 +425,16 @@ INSTANTIATE_TEST_SUITE_P(Engines, CatalogueRead, ::testing::ValuesIn(sde::live::
                          sde::live::dialect_name);
 
 #ifdef SDE_LIVE_POSTGRES
+TEST(CatalogueReadPostgres, ADriverFailureWithoutAServerStateIsNotAStatementRefusal) {
+  using sde::detail::postgres::ServerError;
+  EXPECT_FALSE(ServerError("client error", "").statement_refused());
+  EXPECT_FALSE(ServerError("incomplete state", "42").statement_refused());
+  EXPECT_FALSE(ServerError("connection failure", "08006").statement_refused());
+  EXPECT_FALSE(ServerError("cancelled", "57014").statement_refused());
+  EXPECT_FALSE(ServerError("shut down", "57P01").statement_refused());
+  EXPECT_TRUE(ServerError("permission denied", "42501").statement_refused());
+}
+
 TEST(CatalogueReadPostgres, ANameTheServerCannotTakeLeavesTheFirstRefusalToTheGroupBeforeIt) {
   // PostgreSQL takes no NUL in text, and a map may name a table with one. The read of the catalogue
   // names every table of the binding at once; libpq ends the text at the NUL, and the server refuses

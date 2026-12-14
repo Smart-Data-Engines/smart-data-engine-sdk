@@ -539,7 +539,7 @@ export class PostgresEngine {
           },
         }
       } catch (error) {
-        const state = (error as { code?: unknown } | null)?.code
+        const state = serverState(error)
         if (error instanceof ResourceBusy || error instanceof ResourceClosed || this.lost !== null ||
           typeof state !== 'string' || state.startsWith('08') || state.startsWith('57')) throw error
         return null
@@ -1391,6 +1391,14 @@ async function loadDriver(): Promise<unknown> {
         'one you inherit.',
     )
   }
+}
+
+// PostgreSQL sends both fields in ErrorResponse. A Node transport error can carry a
+// five-character code like EPIPE before the client's asynchronous 'error' event.
+function serverState(error: unknown): string | undefined {
+  const { code, severity } = (error ?? {}) as { code?: unknown; severity?: unknown }
+  if (typeof severity !== 'string' || !severity) return undefined
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : undefined
 }
 
 function message(error: unknown): string {

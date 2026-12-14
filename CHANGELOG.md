@@ -8,6 +8,18 @@ agree. What does is the conformance suite and
 
 ## Unreleased
 
+**Session opening batches schema and write generation checks by engine binding.**
+The built-in PostgreSQL and ClickHouse adapters in Python, TypeScript and C++ now read
+metadata for all tables in a binding together. PostgreSQL uses five catalogue statements
+and reuses each type spelling comparison within the check. ClickHouse uses three statements,
+plus a fourth when a layout declares data-skipping indexes. These counts cover the catalogue
+read alone. Later operations read current metadata again.
+
+Custom adapters keep their per-table checks. If the server refuses a catalogue statement,
+the check can inspect tables individually to report the first failing table in the usual
+order. Cancellation, connection loss and transport errors stop the check. Inside an
+application transaction PostgreSQL goes directly to per-table checks.
+
 **Fixed: a map below contract 4 is refused where a project is configured** (all three libraries;
 [format contract §7r](docs/format-contract.md#7r-a-copys-table-carries-its-creators-mark)). A map
 of contract 1 to 3 carries no project and no write generation, so neither a write fence nor a
