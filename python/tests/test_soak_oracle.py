@@ -85,6 +85,48 @@ def test_a_transaction_in_part_is_a_breach_acknowledged_or_not() -> None:
     ]
 
 
+def test_two_copies_of_one_fill_cannot_complete_a_transaction() -> None:
+    orders, fills = postgres_run(RECORD)
+    fills[1] = dict(fills[0])
+    verdict = judge_orders(LANGUAGE, RECORD, orders, fills)
+    assert {b["kind"] for b in verdict.breaches} == {
+        "written twice",
+        "partial transaction",
+        "acknowledged write missing",
+    }
+    assert verdict.acknowledged_present == verdict.acknowledged - 1
+
+
+def test_postgres_rejects_order_and_fill_keys_before_the_first_write() -> None:
+    orders, fills = postgres_run(RECORD)
+    orders.append({**orders[0], "placed_at": traffic.BASE - timedelta(microseconds=10)})
+    fills.append({**fills[0], "at": traffic.BASE - timedelta(microseconds=9)})
+    verdict = judge_orders(LANGUAGE, RECORD, orders, fills)
+    assert [b["kind"] for b in verdict.breaches] == ["unknown row", "unknown row"]
+
+
+def test_bad_fill_key_is_a_breach_and_other_transactions_are_still_checked() -> None:
+    orders, fills = postgres_run(RECORD)
+    del fills[0]["at"]
+    fills[-1]["price"] += Decimal("0.00000001")
+    verdict = judge_orders(LANGUAGE, RECORD, orders, fills)
+    assert {b["kind"] for b in verdict.breaches} == {
+        "unknown row",
+        "partial transaction",
+        "acknowledged write missing",
+        "value differs",
+    }
+
+
+def test_unordered_failed_transaction_can_be_intact_or_absent() -> None:
+    orders, fills = postgres_run(RECORD)
+    orders.append(traffic.order(LANGUAGE, 9))
+    fills.extend(traffic.fills(LANGUAGE, 9))
+    verdict = judge_orders(LANGUAGE, RECORD, reversed(orders), reversed(fills))
+    assert verdict.breach_count == 0
+    assert (verdict.failed_present, verdict.failed_absent) == (1, 2)
+
+
 def test_a_row_above_the_highest_attempted_is_a_breach() -> None:
     orders, fills = postgres_run(RECORD)
     orders.append(traffic.order(LANGUAGE, 31))

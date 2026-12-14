@@ -110,19 +110,30 @@ def judge_orders(
         except (KeyError, ValueError, TypeError):
             verdict.breach("unknown row", None, "an order no write number generates")
             continue
+        if number < 0:
+            verdict.breach("unknown row", None, "an order before the first key")
+            continue
         if number in found_orders:
             verdict.breach("written twice", number, "two orders under one key")
         found_orders[number] = row
     found_fills: dict[int, list[dict[str, Any]]] = {}
     for raw in fills:
         row = _normal(raw)
-        delta = row["at"] - traffic.BASE
-        micros = (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
-        number, part = divmod(micros, 10)
-        if part not in (1, 2):
+        try:
+            number, part = divmod(traffic.reading_number(row), 10)
+        except (KeyError, TypeError):
+            verdict.breach("unknown row", None, "a fill without a valid time")
+            continue
+        if number < 0 or part not in (1, 2):
             verdict.breach("unknown row", None, "a fill no write number generates")
             continue
-        found_fills.setdefault(number, []).append(row)
+        # A repeated first fill cannot stand in for the second one, even if both
+        # copies have the expected values. Count only distinct transaction parts.
+        parts_seen = found_fills.setdefault(number, [])
+        if any(previous["at"] == row["at"] for previous in parts_seen):
+            verdict.breach("written twice", number, "two fills under one key")
+            continue
+        parts_seen.append(row)
     for number in sorted(set(found_orders) | set(found_fills)):
         if number > record.attempted:
             verdict.breach("beyond attempted", number, "a row above the highest number attempted")
