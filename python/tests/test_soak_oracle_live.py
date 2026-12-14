@@ -1,10 +1,4 @@
-"""The oracle's count of a reading key's physical rows holds one key at a time, on a live engine.
-
-On 20 November 2026 the first day-long soak's judge died on that count: every key of a language's
-3.4 million readings counted at once was more than the soak's own ClickHouse would hold, and the
-verdict was lost. The table is ordered by (station, at), as the soak's is, and the count now goes
-in that order. The control: the first day's statement, under the same memory budget, is refused.
-"""
+"""Bound the cost of counting physical copies and check the driver's logical row stream."""
 
 from __future__ import annotations
 
@@ -14,14 +8,20 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import pytest
-from qualification.soak_oracle import DUPLICATES_SETTINGS, DUPLICATES_SQL
+from qualification import soak_traffic as traffic
+from qualification.soak_oracle import (
+    DUPLICATES_SETTINGS,
+    DUPLICATES_SQL,
+    READING_COLUMNS,
+    Record,
+    judge_readings,
+    read_clickhouse,
+)
 
 DSN = os.environ.get("SDE_CLICKHOUSE_DSN")
 ROWS = 4_000_000
 BUDGET = {"max_memory_usage": 128 * 1024 * 1024}
-"""Measured on ClickHouse 24.8 (20 November 2026): the first day's statement used 71.8 MiB for one
-million keys and 303.6 MiB for four, this one 61.7 and 62.5 MiB - buffers of its four reading
-threads, the same however many keys."""
+# The original statement grouped all keys at once. Keep it as a negative control.
 FIRST_DAY = (
     "SELECT at, count() FROM weather_reading WHERE station = {station:String} "
     "GROUP BY at HAVING count() > 1"
@@ -56,11 +56,13 @@ def test_the_copies_of_four_million_keys_are_counted_in_a_small_memory_budget() 
             "ORDER BY (station, at)"
         )
         start = "toDateTime64('2026-11-19 11:00:00', 6, 'UTC')"
-        client.command(
-            f"INSERT INTO weather_reading SELECT 'soak-python', "
-            f"{start} + toIntervalMillisecond(number), 1.5, 50, generateUUIDv4() "
-            f"FROM numbers({ROWS})"
-        )
+        # Interleaved keys from several parts exercise the merge of the count streams.
+        for offset in range(8):
+            client.command(
+                f"INSERT INTO weather_reading SELECT 'soak-python', "
+                f"{start} + toIntervalMillisecond(8 * number + {offset}), "
+                f"1.5, 50, generateUUIDv4() FROM numbers({ROWS // 8})"
+            )
         # One key written twice, in a part of its own: what the count is for.
         client.command(
             f"INSERT INTO weather_reading SELECT 'soak-python', "
@@ -79,3 +81,39 @@ def test_the_copies_of_four_million_keys_are_counted_in_a_small_memory_budget() 
             )
     finally:
         admin.command(f"DROP DATABASE IF EXISTS {database} SYNC")
+
+
+@pytest.mark.skipif(DSN is None, reason="set SDE_CLICKHOUSE_DSN to a ClickHouse server")
+def test_read_back_values_across_blocks_and_isolate_stations() -> None:
+    assert DSN is not None
+    database = "soak_stream_" + uuid4().hex[:12]
+    admin = _client()
+    admin.command(f"CREATE DATABASE {database}")
+    try:
+        client = _client(database)
+        try:
+            client.command(
+                "CREATE TABLE weather_reading (station String, at DateTime64(6, 'UTC'), "
+                "celsius Decimal(8, 2), humidity Int64, id UUID) ENGINE = ReplacingMergeTree "
+                "ORDER BY (station, at)"
+            )
+            record = Record(attempted=500, highest_acked=500, failed={2})
+            readings = [
+                row for batch in range(501) if batch != 2 for row in traffic.batch("python", batch)
+            ]
+            readings.extend(traffic.batch("cpp", 0))
+            client.insert(
+                "weather_reading",
+                [tuple(row[k] for k in READING_COLUMNS) for row in readings],
+                column_names=READING_COLUMNS,
+            )
+            with read_clickhouse(DSN, database, "python") as (rows, copies):
+                verdict = judge_readings("python", record, rows, copies)
+            assert verdict.breach_count == 0
+            assert verdict.acknowledged_present == 500
+            assert verdict.failed_absent == 1
+        finally:
+            client.close()
+    finally:
+        admin.command(f"DROP DATABASE IF EXISTS {database} SYNC")
+        admin.close()

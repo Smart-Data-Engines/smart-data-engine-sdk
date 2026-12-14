@@ -17,8 +17,8 @@ A breach is any of:
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -156,7 +156,10 @@ def judge_readings(
     """ClickHouse: batches of readings, all or nothing. ``physical`` is rows a reading number,
     read without FINAL."""
     verdict = Verdict()
-    found: dict[int, dict[str, Any]] = {}
+    # One byte per scheduled key: absent, present, or present with the wrong values.
+    # Compare each row immediately. FINAL can return the batches out of order.
+    found = bytearray((record.attempted + 1) * traffic.BATCH)
+    beyond: set[int] = set()
     for raw in rows:
         row = _normal(raw)
         try:
@@ -164,7 +167,14 @@ def judge_readings(
         except (KeyError, TypeError):
             verdict.breach("unknown row", None, "a reading no number generates")
             continue
-        found[number] = row
+        if number < 0:
+            verdict.breach("unknown row", None, "a reading before the first key")
+        elif number >= len(found):
+            beyond.add(number // traffic.BATCH)
+        elif found[number]:
+            verdict.breach("written twice", number // traffic.BATCH, "repeated key after FINAL")
+        else:
+            found[number] = 1 if row == traffic.reading(language, number) else 2
     twice: dict[int, int] = {}
     for number, copies in physical.items():
         if copies > 1:
@@ -172,20 +182,16 @@ def judge_readings(
             twice[batch] = max(twice.get(batch, 0), copies)
     for batch, copies in sorted(twice.items()):
         verdict.breach("written twice", batch, f"up to {copies} physical rows a key")
-    batches = Counter(number // traffic.BATCH for number in found)
-    for batch in sorted(batches):
-        if batch > record.attempted:
-            verdict.breach("beyond attempted", batch, "a batch above the highest number attempted")
+    for batch in sorted(beyond):
+        verdict.breach("beyond attempted", batch, "a batch above the highest number attempted")
     for batch in range(record.attempted + 1):
-        rows_here = batches.get(batch, 0)
+        start = batch * traffic.BATCH
+        states = found[start : start + traffic.BATCH]
+        rows_here = traffic.BATCH - states.count(0)
         if rows_here not in (0, traffic.BATCH):
             verdict.breach("partial batch", batch, f"{rows_here} of {traffic.BATCH} rows")
-        for expected in traffic.batch(language, batch):
-            number = traffic.reading_number(expected)
-            present = found.get(number)
-            if present is not None and present != expected:
-                verdict.breach("value differs", batch, "a reading is not the one written")
-                break
+        if 2 in states:
+            verdict.breach("value differs", batch, "a reading is not the one written")
         _count(verdict, record, batch, rows_here == traffic.BATCH)
     return verdict
 
@@ -222,21 +228,27 @@ DUPLICATES_SQL = (
 )
 """Each reading key stored as more than one physical row: a write sent twice."""
 
+# In-order aggregation still buffers blocks from multiple parts. Limit parallelism and
+# block sizes on the judge's connection only. The workload and server limits stay unchanged.
+READ_SETTINGS = {"max_threads": 1, "max_block_size": 8192}
 DUPLICATES_SETTINGS = {
-    # On 20 November 2026 the first day-long soak's judge died here: every key of a language's
-    # 3.4 million readings counted at once was more than the soak's own ClickHouse, capped at 0.3
-    # of the machine's memory, would hold - and the verdict was lost. The table is ordered by
-    # (station, at), so the keys are counted in that order as they are read, holding one at a
-    # time; and an aggregation the order cannot serve spills to disk instead of failing.
+    **READ_SETTINGS,
     "optimize_aggregation_in_order": 1,
-    "max_bytes_before_external_group_by": 256 * 1024 * 1024,
+    "aggregation_in_order_max_block_bytes": 1024 * 1024,
+    "max_bytes_before_external_group_by": 16 * 1024 * 1024,
 }
+READING_COLUMNS = ("at", "celsius", "humidity", "id", "station")
+READINGS_SQL = (
+    f"SELECT {', '.join(READING_COLUMNS)} FROM weather_reading FINAL "
+    "WHERE station = {station:String}"
+)
 
 
+@contextmanager
 def read_clickhouse(
     dsn: str, database: str, language: str
-) -> tuple[list[dict[str, Any]], dict[int, int]]:
-    """Every reading of one language, logically (FINAL) and by physical row (without it)."""
+) -> Iterator[tuple[Iterable[dict[str, Any]], dict[int, int]]]:
+    """Count duplicate keys before more background merges, then stream the logical rows."""
     from urllib.parse import unquote, urlsplit
 
     import clickhouse_connect
@@ -251,22 +263,17 @@ def read_clickhouse(
         send_receive_timeout=600,
     )
     try:
-        station = traffic.station(language)
-        logical = client.query(
-            "SELECT at, celsius, humidity, id, station FROM weather_reading FINAL "
-            "WHERE station = {station:String}",
-            parameters={"station": station},
-        )
-        rows = [
-            dict(zip(logical.column_names, values, strict=True)) for values in logical.result_rows
-        ]
-        physical = client.query(
-            DUPLICATES_SQL, parameters={"station": station}, settings=DUPLICATES_SETTINGS
-        )
-        copies = {
-            traffic.reading_number({"at": _utc(at)}): int(count)
-            for at, count in physical.result_rows
-        }
+        parameters = {"station": traffic.station(language)}
+        with client.query_rows_stream(
+            DUPLICATES_SQL, parameters=parameters, settings=DUPLICATES_SETTINGS
+        ) as physical:
+            copies = {
+                traffic.reading_number({"at": _utc(at)}): int(count) for at, count in physical
+            }
+        with client.query_rows_stream(
+            READINGS_SQL, parameters=parameters, settings={**READ_SETTINGS, "max_final_threads": 1}
+        ) as logical:
+            rows = (dict(zip(READING_COLUMNS, values, strict=True)) for values in logical)
+            yield rows, copies
     finally:
         client.close()
-    return rows, copies

@@ -50,6 +50,13 @@ SAMPLE_EVERY_S = 10.0  # a quiet stretch of the short mode holds several samples
 MIN_FREE_BYTES = 2 * 1024**3
 
 
+def write_report(path: Path, report: dict[str, Any]) -> None:
+    """A short write or a full disk must never publish an incomplete result."""
+    pending = path.with_suffix(".json.tmp")
+    pending.write_text(json.dumps(report, indent=1) + "\n")
+    pending.replace(path)
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -395,24 +402,29 @@ class Soak:
                     self.engines["postgres"].admin_dsn, namespace, language
                 )
                 verdict = oracle.judge_orders(language, record, orders, fills)
+                del orders, fills  # Release the previous worker's rows before reading the next.
             else:
-                rows, physical = oracle.read_clickhouse(
+                with oracle.read_clickhouse(
                     self.engines["clickhouse"].admin_dsn, namespace, language
-                )
-                verdict = oracle.judge_readings(language, record, rows, physical)
+                ) as (rows, physical):
+                    verdict = oracle.judge_readings(language, record, rows, physical)
             verdicts[name] = verdict.as_dict()
         return verdicts
 
     def enter_project(
         self, stack: contextlib.ExitStack[Any], source: str, declaration: dict[str, Any]
     ) -> dict[str, Any]:
-        """A project whose clean-up may fail without failing the run.
+        """Close clients on exit but leave the data in the soak's private engines.
 
-        The fixture holds its administrator's connections for the whole run, and the faults end
-        them: a restart terminates every session. Dropping the namespace then fails on a closed
-        connection - and is not needed, since the engines are the run's own and go with it.
+        A fixture can reconnect for cleanup even after a restart. Dropping a database
+        at that point would leave an empty data directory for a second judgement.
         """
-        manager = project(self.run_dir / f"project-{source}", source, declaration=declaration)
+        manager = project(
+            self.run_dir / f"project-{source}",
+            source,
+            declaration=declaration,
+            private_engines=True,
+        )
         configured = manager.__enter__()
 
         def leave() -> None:
@@ -433,7 +445,7 @@ class Soak:
             | {"pid": entry["child"].pid}
             for entry in self.processes
         ]
-        (self.run_dir / "run.json").write_text(json.dumps(self.meta, indent=1) + "\n")
+        write_report(self.run_dir / "run.json", self.meta)
 
     def run(self) -> int:
         args = self.args
@@ -467,6 +479,7 @@ class Soak:
         }
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
         sampler = threading.Thread(target=self.sampler, daemon=True)
+        reports_complete = False
         try:
             self.start_engines()
             self.meta["engines"] = {
@@ -480,6 +493,8 @@ class Soak:
                         stack, "clickhouse", traffic.CLICKHOUSE_DECLARATION
                     ),
                 }
+                for engine, settings in configured.items():
+                    self.meta["engines"][engine]["namespace"] = settings["roles"][engine].namespace
                 zero = time.monotonic_ns() + 10_000_000_000
                 self.meta["zero"] = zero
                 self.launch(configured, zero)
@@ -506,9 +521,10 @@ class Soak:
                     # removed the only copy of what it was judging.
                     (self.run_dir / "judge-error.txt").write_text(traceback.format_exc())
                     raise
-                (self.run_dir / "oracle.json").write_text(json.dumps(verdicts, indent=1) + "\n")
+                write_report(self.run_dir / "oracle.json", verdicts)
             result = summary.summarise(summary.load(self.run_dir))
-            (self.run_dir / "summary.json").write_text(json.dumps(result, indent=1) + "\n")
+            write_report(self.run_dir / "summary.json", result)
+            reports_complete = True
             print(
                 json.dumps({"passed": result["passed"], "breaches": result["breaches"]}, indent=1)
             )
@@ -520,17 +536,17 @@ class Soak:
                     entry["child"].kill()
             for proxy in self.proxies.values():
                 proxy.close()
-            for private in self.engines.values():
-                with contextlib.suppress(Exception):
+            for name, private in self.engines.items():
+                try:
                     private.stop()
-            judged = (self.run_dir / "oracle.json").exists()
-            if not args.keep_engines and judged:
-                for name in self.engines:
+                except Exception:
+                    print(f"could not stop {name}, keeping its data", file=sys.stderr)
+                    continue
+                if not args.keep_engines and reports_complete:
                     shutil.rmtree(self.run_dir / "engines" / name / "data", ignore_errors=True)
-            elif not judged and self.engines:
+            if not reports_complete and self.engines:
                 print(
-                    f"the engines' data is kept in {self.run_dir / 'engines'}: no verdict was "
-                    f"written",
+                    f"the engines' data is kept in {self.run_dir / 'engines'}: incomplete reports",
                     file=sys.stderr,
                 )
 

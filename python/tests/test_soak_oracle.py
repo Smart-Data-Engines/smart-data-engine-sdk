@@ -6,9 +6,11 @@ looking fails its test while the clean run - the control - keeps passing.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 
 from qualification import soak_traffic as traffic
 from qualification.soak_oracle import Record, judge_orders, judge_readings
@@ -130,6 +132,48 @@ def test_a_batch_above_the_highest_attempted_is_a_breach() -> None:
     rows = clickhouse_run(RECORD) + traffic.batch(LANGUAGE, 40)
     verdict = judge_readings(LANGUAGE, RECORD, rows, {})
     assert [(b["kind"], b["number"]) for b in verdict.breaches] == [("beyond attempted", 40)]
+
+
+def test_a_reading_before_zero_cannot_index_the_last_batch() -> None:
+    rows = clickhouse_run(RECORD)
+    rows.append({**rows[0], "at": traffic.BASE - timedelta(microseconds=1)})
+    verdict = judge_readings(LANGUAGE, RECORD, rows, {})
+    assert [b["kind"] for b in verdict.breaches] == ["unknown row"]
+
+
+def test_an_extra_logical_copy_cannot_replace_a_missing_reading() -> None:
+    rows = clickhouse_run(RECORD)
+    rows[0] = rows[1]
+    verdict = judge_readings(LANGUAGE, RECORD, reversed(rows), {})
+    assert {b["kind"] for b in verdict.breaches} == {
+        "partial batch",
+        "acknowledged write missing",
+        "written twice",
+    }
+
+
+def test_unsorted_batches_and_failed_writes_still_compare_every_value() -> None:
+    rows = clickhouse_run(RECORD) + traffic.batch(LANGUAGE, 30)
+    rows[-1]["humidity"] += 1
+    result = judge_readings(LANGUAGE, RECORD, reversed(rows), {5: 2, 19: 3})
+    assert result.failed_present == 1
+    assert [(b["kind"], b["number"]) for b in result.breaches] == [
+        ("written twice", 0),
+        ("value differs", 30),
+    ]
+    assert result.breaches[0]["what"] == "up to 3 physical rows a key"
+
+
+def test_values_are_checked_as_the_driver_yields_them() -> None:
+    rows = traffic.batch(LANGUAGE, 0)
+    with patch.object(traffic, "reading", wraps=traffic.reading) as reading:
+
+        def stream() -> Iterator[dict[str, Any]]:
+            for index, row in enumerate(rows):
+                yield row
+                assert reading.call_count == index + 1
+
+        assert judge_readings(LANGUAGE, Record(0, 0), stream(), {}).as_dict()["passed"]
 
 
 def test_order_numbers_come_back_from_their_time() -> None:
