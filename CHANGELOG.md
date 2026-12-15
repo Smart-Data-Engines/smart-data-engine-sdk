@@ -15,6 +15,11 @@ and reuses each type spelling comparison within the check. ClickHouse uses three
 plus a fourth when a layout declares data-skipping indexes. These counts cover the catalogue
 read alone. Later operations read current metadata again.
 
+The [session opening measurements](docs/qualification/one-catalogue-read/README.md)
+cover the full Python check on two hosts. With 200 groups and 400 tables on one
+binding, the statement count fell from 2,402 to 8 on PostgreSQL and from 2,002
+to 5 on ClickHouse.
+
 Custom adapters keep their per-table checks. If the server refuses a catalogue statement,
 the check can inspect tables individually to report the first failing table in the usual
 order. Cancellation, connection loss and transport errors stop the check. Inside an

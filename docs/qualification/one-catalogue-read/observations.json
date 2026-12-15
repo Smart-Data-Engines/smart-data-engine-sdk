@@ -1,0 +1,2598 @@
+{
+  "aarch64": [
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 119,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.1,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.2,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 120,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.4,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 117,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.5,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.3,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 118,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.1,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.2,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.7,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 115,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.6
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 116,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.1,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.2,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 219,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 10.2,
+          "cpu_ms": 3.9
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.2,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.3
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.2,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.3
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 211,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 4.6,
+          "cpu_ms": 1.6
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.5,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.5,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.5,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.7,
+          "cpu_ms": 1.6
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 219,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 9.7,
+          "cpu_ms": 4.0
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.3
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.2,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.3
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 218,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 9.6,
+          "cpu_ms": 3.6
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.3
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.0,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.6
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.3
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 205,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 4.6,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 5.1,
+          "cpu_ms": 1.6
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.7,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.7,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 4.8,
+          "cpu_ms": 1.6
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 219,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.9
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.2,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.1,
+          "cpu_ms": 3.6
+        },
+        {
+          "statements": 122,
+          "wall_ms": 9.0,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.7,
+          "cpu_ms": 3.3
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 2369,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 176.4,
+          "cpu_ms": 71.2
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 175.4,
+          "cpu_ms": 70.8
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 175.4,
+          "cpu_ms": 70.0
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 177.1,
+          "cpu_ms": 71.5
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 175.8,
+          "cpu_ms": 70.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 2204,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 88.1,
+          "cpu_ms": 47.0
+        },
+        {
+          "statements": 8,
+          "wall_ms": 87.3,
+          "cpu_ms": 46.3
+        },
+        {
+          "statements": 8,
+          "wall_ms": 87.4,
+          "cpu_ms": 46.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 88.4,
+          "cpu_ms": 47.3
+        },
+        {
+          "statements": 8,
+          "wall_ms": 87.0,
+          "cpu_ms": 46.2
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 2591,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 251.5,
+          "cpu_ms": 71.5
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 252.0,
+          "cpu_ms": 70.4
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 251.3,
+          "cpu_ms": 70.5
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 252.5,
+          "cpu_ms": 71.6
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 251.0,
+          "cpu_ms": 70.7
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 2599,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 246.1,
+          "cpu_ms": 70.2
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 250.0,
+          "cpu_ms": 71.1
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 245.1,
+          "cpu_ms": 69.3
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 247.8,
+          "cpu_ms": 70.8
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 249.5,
+          "cpu_ms": 70.7
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 2271,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 118.8,
+          "cpu_ms": 47.2
+        },
+        {
+          "statements": 8,
+          "wall_ms": 118.3,
+          "cpu_ms": 46.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 118.7,
+          "cpu_ms": 46.7
+        },
+        {
+          "statements": 8,
+          "wall_ms": 119.9,
+          "cpu_ms": 47.9
+        },
+        {
+          "statements": 8,
+          "wall_ms": 119.5,
+          "cpu_ms": 47.3
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 2597,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 249.4,
+          "cpu_ms": 70.7
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 246.4,
+          "cpu_ms": 69.1
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 245.7,
+          "cpu_ms": 69.4
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 246.4,
+          "cpu_ms": 69.8
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 245.6,
+          "cpu_ms": 68.7
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 187,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.4
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.4,
+          "cpu_ms": 4.4
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.4
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.4,
+          "cpu_ms": 4.4
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 168,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 6.3,
+          "cpu_ms": 2.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.2,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.3,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.4,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.3,
+          "cpu_ms": 2.1
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 183,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.9,
+          "cpu_ms": 4.6
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.9,
+          "cpu_ms": 4.6
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.6
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.5
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 184,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.9,
+          "cpu_ms": 4.6
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.8,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.4
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 163,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 6.2,
+          "cpu_ms": 2.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.2,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.3,
+          "cpu_ms": 2.3
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 185,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.8,
+          "cpu_ms": 4.6
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.6
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.5
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 801,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 114.5,
+          "cpu_ms": 37.0
+        },
+        {
+          "statements": 102,
+          "wall_ms": 118.0,
+          "cpu_ms": 39.3
+        },
+        {
+          "statements": 102,
+          "wall_ms": 114.9,
+          "cpu_ms": 37.1
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.6,
+          "cpu_ms": 37.7
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.5,
+          "cpu_ms": 38.4
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 534,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 9.3,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.8
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.6,
+          "cpu_ms": 4.0
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.7
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.3,
+          "cpu_ms": 3.6
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 820,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 117.1,
+          "cpu_ms": 38.2
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.4,
+          "cpu_ms": 38.0
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.3,
+          "cpu_ms": 38.8
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.2,
+          "cpu_ms": 37.9
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.5,
+          "cpu_ms": 37.7
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 801,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 115.0,
+          "cpu_ms": 37.7
+        },
+        {
+          "statements": 102,
+          "wall_ms": 114.9,
+          "cpu_ms": 37.4
+        },
+        {
+          "statements": 102,
+          "wall_ms": 114.3,
+          "cpu_ms": 36.9
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.3,
+          "cpu_ms": 38.2
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.9,
+          "cpu_ms": 38.8
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 540,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 9.2,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.2,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.3,
+          "cpu_ms": 3.7
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.7
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.4,
+          "cpu_ms": 3.7
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 794,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 115.4,
+          "cpu_ms": 37.3
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.2,
+          "cpu_ms": 38.5
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.2,
+          "cpu_ms": 38.0
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.7,
+          "cpu_ms": 37.7
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.7,
+          "cpu_ms": 37.4
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 14630,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2491.9,
+          "cpu_ms": 778.0
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2478.7,
+          "cpu_ms": 775.4
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2488.2,
+          "cpu_ms": 779.4
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2481.8,
+          "cpu_ms": 774.0
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2498.9,
+          "cpu_ms": 783.6
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 8888,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 75.1,
+          "cpu_ms": 35.4
+        },
+        {
+          "statements": 5,
+          "wall_ms": 75.2,
+          "cpu_ms": 35.4
+        },
+        {
+          "statements": 5,
+          "wall_ms": 75.9,
+          "cpu_ms": 36.5
+        },
+        {
+          "statements": 5,
+          "wall_ms": 75.0,
+          "cpu_ms": 35.4
+        },
+        {
+          "statements": 5,
+          "wall_ms": 74.6,
+          "cpu_ms": 35.4
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 14626,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2496.6,
+          "cpu_ms": 778.7
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2482.3,
+          "cpu_ms": 771.1
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2489.9,
+          "cpu_ms": 773.3
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2481.4,
+          "cpu_ms": 770.9
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2496.7,
+          "cpu_ms": 776.7
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 14568,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2480.7,
+          "cpu_ms": 766.7
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2487.1,
+          "cpu_ms": 775.6
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2495.9,
+          "cpu_ms": 776.2
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2472.8,
+          "cpu_ms": 767.1
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2503.1,
+          "cpu_ms": 778.7
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 8853,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 74.0,
+          "cpu_ms": 35.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 74.6,
+          "cpu_ms": 35.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 76.1,
+          "cpu_ms": 36.5
+        },
+        {
+          "statements": 5,
+          "wall_ms": 74.5,
+          "cpu_ms": 35.3
+        },
+        {
+          "statements": 5,
+          "wall_ms": 75.3,
+          "cpu_ms": 35.5
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 14580,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2495.8,
+          "cpu_ms": 776.0
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2491.5,
+          "cpu_ms": 777.5
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2496.1,
+          "cpu_ms": 777.7
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2490.7,
+          "cpu_ms": 779.7
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2476.3,
+          "cpu_ms": 764.9
+        }
+      ]
+    }
+  ],
+  "x86_64": [
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 121,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.3,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.3,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.0,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 119,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 1.7,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 120,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.3,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.4,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 120,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.3,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.3,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.8,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 121,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 1.7,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 1.6,
+          "cpu_ms": 0.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 121,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 14,
+          "wall_ms": 2.4,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 2.4,
+          "cpu_ms": 0.6
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.9,
+          "cpu_ms": 0.5
+        },
+        {
+          "statements": 14,
+          "wall_ms": 1.5,
+          "cpu_ms": 0.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 226,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 7.9,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.4,
+          "cpu_ms": 3.6
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.8,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.7,
+          "cpu_ms": 3.3
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.7,
+          "cpu_ms": 3.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 220,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 3.8,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.7,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.6,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.7,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.7,
+          "cpu_ms": 1.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 228,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 8.5,
+          "cpu_ms": 3.9
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.1,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.3,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.0,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.9,
+          "cpu_ms": 3.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 228,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 8.1,
+          "cpu_ms": 3.6
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.8,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.5,
+          "cpu_ms": 3.7
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.0,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.7,
+          "cpu_ms": 3.3
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 217,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 3.7,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.7,
+          "cpu_ms": 1.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.7,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.8,
+          "cpu_ms": 1.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 3.8,
+          "cpu_ms": 1.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 227,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 122,
+          "wall_ms": 7.8,
+          "cpu_ms": 3.6
+        },
+        {
+          "statements": 122,
+          "wall_ms": 8.1,
+          "cpu_ms": 3.7
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.6,
+          "cpu_ms": 3.5
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.5,
+          "cpu_ms": 3.4
+        },
+        {
+          "statements": 122,
+          "wall_ms": 7.4,
+          "cpu_ms": 3.4
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 2509,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 150.7,
+          "cpu_ms": 74.6
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 146.5,
+          "cpu_ms": 69.1
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 145.5,
+          "cpu_ms": 68.7
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 142.6,
+          "cpu_ms": 67.6
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 143.0,
+          "cpu_ms": 67.7
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 2307,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 55.4,
+          "cpu_ms": 34.3
+        },
+        {
+          "statements": 8,
+          "wall_ms": 54.9,
+          "cpu_ms": 34.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 54.8,
+          "cpu_ms": 34.3
+        },
+        {
+          "statements": 8,
+          "wall_ms": 54.5,
+          "cpu_ms": 34.1
+        },
+        {
+          "statements": 8,
+          "wall_ms": 54.7,
+          "cpu_ms": 34.3
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 2734,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 239.2,
+          "cpu_ms": 75.2
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 230.1,
+          "cpu_ms": 69.4
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 230.6,
+          "cpu_ms": 69.6
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 232.6,
+          "cpu_ms": 70.1
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 230.3,
+          "cpu_ms": 69.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 2727,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 234.8,
+          "cpu_ms": 75.3
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 227.0,
+          "cpu_ms": 68.5
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 225.7,
+          "cpu_ms": 68.7
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 225.4,
+          "cpu_ms": 68.6
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 225.7,
+          "cpu_ms": 68.9
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 2361,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 8,
+          "wall_ms": 79.2,
+          "cpu_ms": 34.6
+        },
+        {
+          "statements": 8,
+          "wall_ms": 79.0,
+          "cpu_ms": 34.4
+        },
+        {
+          "statements": 8,
+          "wall_ms": 78.4,
+          "cpu_ms": 34.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 78.7,
+          "cpu_ms": 34.5
+        },
+        {
+          "statements": 8,
+          "wall_ms": 79.0,
+          "cpu_ms": 34.5
+        }
+      ]
+    },
+    {
+      "dialect": "postgres",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 2739,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2402,
+          "wall_ms": 238.7,
+          "cpu_ms": 76.3
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 230.8,
+          "cpu_ms": 69.6
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 231.4,
+          "cpu_ms": 70.7
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 232.9,
+          "cpu_ms": 70.5
+        },
+        {
+          "statements": 2402,
+          "wall_ms": 231.9,
+          "cpu_ms": 70.2
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 192,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.1
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 176,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 6.2,
+          "cpu_ms": 2.1
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 1.9
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 1.9
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 1.9
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 1.9
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 192,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 14.0,
+          "cpu_ms": 4.5
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 192,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.8,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.5,
+          "cpu_ms": 4.1
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 174,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 6.2,
+          "cpu_ms": 2.0
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 1.9
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 2.0
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 2.0
+        },
+        {
+          "statements": 5,
+          "wall_ms": 6.1,
+          "cpu_ms": 2.0
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 1,
+      "tables": 2,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 193,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 12,
+          "wall_ms": 13.7,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.1
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        },
+        {
+          "statements": 12,
+          "wall_ms": 13.6,
+          "cpu_ms": 4.2
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 835,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 116.2,
+          "cpu_ms": 35.0
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.8,
+          "cpu_ms": 34.3
+        },
+        {
+          "statements": 102,
+          "wall_ms": 114.8,
+          "cpu_ms": 34.2
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.3,
+          "cpu_ms": 34.1
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.5,
+          "cpu_ms": 34.5
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 582,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 8.6,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.7,
+          "cpu_ms": 4.3
+        },
+        {
+          "statements": 5,
+          "wall_ms": 8.6,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 8.6,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 8.6,
+          "cpu_ms": 3.2
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 841,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 116.2,
+          "cpu_ms": 34.2
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.5,
+          "cpu_ms": 35.4
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.7,
+          "cpu_ms": 34.8
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.0,
+          "cpu_ms": 34.6
+        },
+        {
+          "statements": 102,
+          "wall_ms": 114.7,
+          "cpu_ms": 33.7
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 840,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 115.8,
+          "cpu_ms": 34.2
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.0,
+          "cpu_ms": 34.3
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.5,
+          "cpu_ms": 33.8
+        },
+        {
+          "statements": 102,
+          "wall_ms": 116.1,
+          "cpu_ms": 34.2
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.6,
+          "cpu_ms": 34.0
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 603,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 8.7,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 9.9,
+          "cpu_ms": 4.3
+        },
+        {
+          "statements": 5,
+          "wall_ms": 8.6,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 8.7,
+          "cpu_ms": 3.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 8.6,
+          "cpu_ms": 3.2
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 10,
+      "tables": 20,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 843,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 102,
+          "wall_ms": 115.7,
+          "cpu_ms": 34.3
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.0,
+          "cpu_ms": 35.6
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.5,
+          "cpu_ms": 34.1
+        },
+        {
+          "statements": 102,
+          "wall_ms": 117.8,
+          "cpu_ms": 35.1
+        },
+        {
+          "statements": 102,
+          "wall_ms": 115.7,
+          "cpu_ms": 34.0
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "before",
+      "all_ticks": 15098,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2373.7,
+          "cpu_ms": 686.7
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2372.4,
+          "cpu_ms": 685.2
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2372.1,
+          "cpu_ms": 685.8
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2375.1,
+          "cpu_ms": 685.1
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2363.7,
+          "cpu_ms": 679.8
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "after",
+      "all_ticks": 9613,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 59.3,
+          "cpu_ms": 28.6
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.5,
+          "cpu_ms": 28.3
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.2,
+          "cpu_ms": 28.3
+        },
+        {
+          "statements": 5,
+          "wall_ms": 57.9,
+          "cpu_ms": 28.2
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.1,
+          "cpu_ms": 28.4
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 0,
+      "variant": "control",
+      "all_ticks": 14987,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2381.1,
+          "cpu_ms": 687.1
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2387.0,
+          "cpu_ms": 692.4
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2374.7,
+          "cpu_ms": 680.1
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2379.4,
+          "cpu_ms": 687.3
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2375.9,
+          "cpu_ms": 685.2
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "before",
+      "all_ticks": 15189,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2378.2,
+          "cpu_ms": 684.1
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2374.1,
+          "cpu_ms": 689.0
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2372.2,
+          "cpu_ms": 683.6
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2374.7,
+          "cpu_ms": 686.3
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2370.5,
+          "cpu_ms": 679.8
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "after",
+      "all_ticks": 9656,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 5,
+          "wall_ms": 58.9,
+          "cpu_ms": 28.5
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.6,
+          "cpu_ms": 28.6
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.2,
+          "cpu_ms": 28.4
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.1,
+          "cpu_ms": 28.4
+        },
+        {
+          "statements": 5,
+          "wall_ms": 58.3,
+          "cpu_ms": 28.3
+        }
+      ]
+    },
+    {
+      "dialect": "clickhouse",
+      "groups": 200,
+      "tables": 400,
+      "round": 1,
+      "variant": "control",
+      "all_ticks": 14983,
+      "steal_ticks": 0,
+      "opens": [
+        {
+          "statements": 2002,
+          "wall_ms": 2368.0,
+          "cpu_ms": 683.4
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2371.6,
+          "cpu_ms": 683.6
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2373.6,
+          "cpu_ms": 680.5
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2375.4,
+          "cpu_ms": 681.4
+        },
+        {
+          "statements": 2002,
+          "wall_ms": 2373.9,
+          "cpu_ms": 680.9
+        }
+      ]
+    }
+  ]
+}
