@@ -253,6 +253,22 @@ def test_a_percentile_is_the_upper_bound_of_its_bucket() -> None:
         )
 
 
+def test_the_first_minute_may_straddle_the_start_of_traffic() -> None:
+    run = clean_run()
+    process = run.processes[0]
+    startup = minutes()[0]
+    startup.update(t=ZERO - MINUTE_NS, end=ZERO)
+    first = minutes(50.0)[0]
+    first.update(t=ZERO - 10 * SECOND_NS, end=ZERO + 50 * SECOND_NS)
+    process.minutes = [startup, first, *minutes()[1:]]
+    rows = hourly(run, process)
+    initial = next(row for row in rows if row["hour"] == 0 and row["state"] == "quiet")
+    assert initial["ok"] == initial["duration_samples"] == initial["delay_samples"] == 60 * 300
+    assert initial["duration_max_ms"] >= 50.0
+    assert process.done is not None
+    assert sum(row["ok"] for row in rows) == process.done["totals"]["write"]
+
+
 def test_an_error_belongs_to_one_fault_only() -> None:
     run = clean_run()
     second = {"kind": "reset", "engine": "postgres", "start": FAULT["start"] + 60 * SECOND_NS}

@@ -176,9 +176,11 @@ def hourly(run: Run, process: Process) -> list[dict[str, Any]]:
     apart, of duration and of delay behind the schedule."""
     hours: dict[tuple[int, str, str], dict[str, Any]] = {}
     for minute in process.minutes:
-        hour = (minute["t"] - run.zero) // HOUR_NS
-        if hour < 0:
+        # Workers open the first bucket before the common start, but serve no
+        # operations until zero. Keep that bucket's traffic in the first hour.
+        if minute["end"] <= run.zero:
             continue
+        hour = (max(minute["t"], run.zero) - run.zero) // HOUR_NS
         state = "fault" if in_fault_window(run.faults, minute["t"], minute["end"]) else "quiet"
         for kind, op in minute["ops"].items():
             entry = hours.setdefault(
