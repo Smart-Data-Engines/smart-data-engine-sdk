@@ -153,7 +153,9 @@ def fault_table(outcomes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
                 "repetitions": len(rows),
                 "errors": span([r["errors"] for r in rows]),
                 "error_classes": sorted({c for r in rows for c in r["error_classes"]}),
-                "first_error_s": span([r["first_error_s"] for r in rows if r["first_error_s"]]),
+                "first_error_s": span(
+                    [r["first_error_s"] for r in rows if r["first_error_s"] is not None]
+                ),
                 "longest_operation_s": span(
                     [r["longest_operation_s"] for r in rows if r["longest_operation_s"] is not None]
                 ),

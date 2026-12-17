@@ -19,6 +19,7 @@ from qualification.soak_summary import (
     Run,
     drift,
     fault_outcomes,
+    fault_table,
     hourly,
     load,
     resources,
@@ -120,6 +121,20 @@ def test_a_fault_nothing_failed_in_needs_no_recovery() -> None:
     run.processes[0].events = []
     [outcome] = fault_outcomes(run)
     assert (outcome["errors"], outcome["recovery_s"]) == (0, 0.0)
+    assert fault_table([outcome])[0]["first_error_s"] is None
+
+
+def test_grouped_first_error_retains_times_rounded_to_zero() -> None:
+    run = clean_run()
+    [later] = fault_outcomes(run)
+    run.processes[0].events[0]["t"] = FAULT["start"] + 200_000
+    [immediate] = fault_outcomes(run)
+    assert immediate["first_error_s"] == 0.0
+    run.processes[0].events.clear()
+    [none] = fault_outcomes(run)
+    assert fault_table([none, later])[0]["first_error_s"] == [2.0, 2.0]
+    assert fault_table([none, immediate])[0]["first_error_s"] == [0.0, 0.0]
+    assert fault_table([later, immediate])[0]["first_error_s"] == [0.0, 2.0]
 
 
 def test_a_process_that_never_works_again_is_a_breach() -> None:
