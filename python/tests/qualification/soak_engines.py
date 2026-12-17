@@ -12,7 +12,6 @@ killed server by itself and take the crash away from the soak.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import signal
 import subprocess
@@ -271,7 +270,7 @@ CLICKHOUSE_USERS = """<clickhouse>
   <quotas><default/></quotas>
   <users>
     <default>
-      <password_sha256_hex>{digest}</password_sha256_hex>
+      <password from_env="SDE_SOAK_CLICKHOUSE_PASSWORD" hide_in_preprocessed="true"/>
       <networks><ip>127.0.0.1</ip></networks>
       <profile>default</profile>
       <quota>default</quota>
@@ -304,21 +303,26 @@ class PrivateClickHouse:
         return f"clickhouse://default:{quote(self.password, safe='')}@127.0.0.1:{self.port}/default"
 
     def initialise(self) -> None:
-        self.directory.mkdir(parents=True, exist_ok=False)
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         d = str(self.directory)
         (self.directory / "config.xml").write_text(
             CLICKHOUSE_CONFIG.format(d=d, port=self.port, tcp=self.tcp_port)
         )
         users = self.directory / "users.xml"
-        users.write_text(
-            CLICKHOUSE_USERS.format(digest=hashlib.sha256(self.password.encode()).hexdigest())
-        )
-        users.chmod(0o600)
+        users.touch(mode=0o600, exist_ok=False)
+        users.write_text(CLICKHOUSE_USERS)
 
     def start(self) -> None:
+        # A restart runs after the coordinator has set both admin DSNs. Keep
+        # these out of the child and supply only its own ephemeral credential.
+        env = dict(os.environ)
+        env.pop("SDE_POSTGRES_DSN", None)
+        env.pop("SDE_CLICKHOUSE_DSN", None)
+        env["CLICKHOUSE_WATCHDOG_ENABLE"] = "0"
+        env["SDE_SOAK_CLICKHOUSE_PASSWORD"] = self.password
         self.server.launch(
             [str(self.binary), "server", f"--config-file={self.directory / 'config.xml'}"],
-            dict(os.environ, CLICKHOUSE_WATCHDOG_ENABLE="0"),
+            env,
         )
         _ready(self._answers, "ClickHouse")
 

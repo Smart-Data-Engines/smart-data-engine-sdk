@@ -129,7 +129,13 @@ cd python
 
 For a new measurement on an isolated Linux test host, use a fresh private
 directory, PostgreSQL and ClickHouse server binaries and the Python, Node
-and C++ build prerequisites. The coordinator starts its own instances.
+and C++ build prerequisites. For new runs, the coordinator creates independent
+random credentials for the two instances. The private ClickHouse instance
+reads its password from the child process environment. The
+[configuration](https://clickhouse.com/docs/operations/configuration-files)
+omits it from preprocessed files. Keep process environments private and
+start the server through the coordinator. This setup change came after the
+recorded run. The client workload and acceptance criteria are unchanged.
 Keep all runtime files private. A short rehearsal uses `--short` in place
 of `--hours 24` and a separate run directory.
 

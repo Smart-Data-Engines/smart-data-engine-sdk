@@ -156,16 +156,18 @@ class Soak:
         return chosen
 
     def start_engines(self) -> None:
-        password = secrets.token_hex(16)
         postgres = PrivatePostgres(
-            self.run_dir / "engines" / "postgres", self.args.pg_bin, free_port(), password
+            self.run_dir / "engines" / "postgres",
+            self.args.pg_bin,
+            free_port(),
+            secrets.token_hex(16),
         )
         clickhouse = PrivateClickHouse(
             self.run_dir / "engines" / "clickhouse",
             self.args.clickhouse,
             free_port(),
             free_port(),
-            password,
+            secrets.token_hex(16),
         )
         for engine in (postgres, clickhouse):
             engine.initialise()

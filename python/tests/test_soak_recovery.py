@@ -2,13 +2,71 @@
 
 import argparse
 import json
+import os
+import secrets
 from contextlib import ExitStack
 from pathlib import Path
+from stat import S_IMODE
 from unittest.mock import MagicMock
+from xml.etree import ElementTree
 
 import pytest
 import test_runtime_privileges_live as fixtures
 from qualification import soak, soak_oracle, soak_traffic
+from qualification.soak_engines import PrivateClickHouse
+
+
+def test_private_clickhouse_keeps_its_password_out_of_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    password = secrets.token_hex(16)
+    directory = tmp_path / "clickhouse"
+    engine = PrivateClickHouse(directory, Path("clickhouse"), 18123, 19000, password)
+    engine.initialise()
+    users = directory / "users.xml"
+    assert S_IMODE(directory.stat().st_mode) == 0o700
+    assert S_IMODE(users.stat().st_mode) == 0o600
+    assert password not in users.read_text()
+    user = ElementTree.parse(users).find("users/default")
+    assert user is not None and user.findtext("networks/ip") == "127.0.0.1"
+    (credential,) = [node for node in user if node.tag.startswith("password")]
+    assert credential.tag == "password" and credential.text is None
+    assert credential.get("hide_in_preprocessed") == "true"
+    name = credential.attrib["from_env"]
+    monkeypatch.setenv(name, "parent-value")
+    monkeypatch.setenv("SDE_POSTGRES_DSN", "unrelated")
+    monkeypatch.setenv("SDE_CLICKHOUSE_DSN", "unrelated")
+    launch = MagicMock()
+    monkeypatch.setattr(engine.server, "launch", launch)
+    monkeypatch.setattr(engine, "_answers", lambda: True)
+    for action in (engine.start, engine.restart):
+        action()
+        command, env = launch.call_args.args
+        assert password not in " ".join(command)
+        assert env[name] == password
+        assert "SDE_POSTGRES_DSN" not in env and "SDE_CLICKHOUSE_DSN" not in env
+    assert launch.call_count == 2
+    assert os.environ[name] == "parent-value"
+
+
+def test_private_engines_have_separate_run_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for engine in (soak.PrivatePostgres, soak.PrivateClickHouse):
+        monkeypatch.setattr(engine, "initialise", lambda self: None)
+        monkeypatch.setattr(engine, "start", lambda self: None)
+    monkeypatch.setattr(soak, "free_port", lambda: 18080)
+    monkeypatch.setattr(soak, "Proxy", MagicMock())
+    # Restore the fixture DSNs even when the caller supplied neither of them.
+    for name in ("SDE_POSTGRES_DSN", "SDE_CLICKHOUSE_DSN"):
+        monkeypatch.setenv(name, "parent-value")
+    args = argparse.Namespace(run=tmp_path, pg_bin=Path("postgres"), clickhouse=Path("clickhouse"))
+    trial = soak.Soak(args)
+    trial.start_engines()
+    pg = trial.engines["postgres"]
+    ch = trial.engines["clickhouse"]
+    assert isinstance(pg, soak.PrivatePostgres) and isinstance(ch, soak.PrivateClickHouse)
+    assert pg.password and ch.password and pg.password != ch.password
 
 
 @pytest.mark.parametrize("private", [False, True])
