@@ -1,0 +1,1244 @@
+{
+  "artifact_sha256": {
+    "libsde.a": "2be8e657aa1304e097ccbc1e8e9d4661d14c1f449898cd30c34f6ac48bd41953",
+    "libsde_clickhouse.a": "86b0123173a692fa49cb17c685289bc5daf68828436addef6ca3591d0ab1b2f7",
+    "libsde_postgres.a": "2f4d8e586d02a38b0829e43bfd280ece6449e3669748591dbb864f5b481aea73",
+    "libsde_testing.a": "af3dbd5760ce1d5468511811bbe02a2a4a8a778ca6a2bb81e0b66280c588580f",
+    "sde_soak_worker": "d1fe261c409883614986cc6687a99957eb7ce4ab860ff129112b730d953fd1b8",
+    "smart-data-engines-sde-0.3.0.tgz": "15bee5a60678b8508afe92280e465c535ad3e67d16ce86aa76b5dfa42c614d36",
+    "smart_data_engine_sdk-0.3.0-py3-none-any.whl": "b74fe9920f750ac26b1b28413bdb014b36afdb05f5b1123d1276255089809abb"
+  },
+  "build_commit": "f0f75b43d3e5f6772a4abcf91c61ebc51f302a2d",
+  "completed": 5136625,
+  "elapsed_ns": 86400000204560,
+  "engines": {
+    "clickhouse": "26.9.12.8",
+    "postgres": "16.15 (Ubuntu 16.15-1.pgdg26.04+2)"
+  },
+  "errors": 174,
+  "fault_count": 71,
+  "fault_every_s": 1200.0,
+  "fault_ranges": [
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.096,
+        0.096
+      ],
+      "kind": "crash",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.001,
+        0.002
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.145
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.028,
+        0.097
+      ],
+      "kind": "crash",
+      "language": "python",
+      "longest_operation_s": [
+        0.001,
+        0.035
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.171
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.029,
+        0.097
+      ],
+      "kind": "crash",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.001,
+        0.032
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.145
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.097
+      ],
+      "kind": "crash",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.096
+      ],
+      "kind": "crash",
+      "language": "python",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.096
+      ],
+      "kind": "crash",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        15.097,
+        15.099
+      ],
+      "kind": "freeze",
+      "language": "cpp",
+      "longest_operation_s": [
+        15.003,
+        15.003
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.029,
+        0.041
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        15.104,
+        15.111
+      ],
+      "kind": "freeze",
+      "language": "python",
+      "longest_operation_s": [
+        15.008,
+        15.016
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.056,
+        0.062
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [],
+      "errors": [
+        0,
+        0
+      ],
+      "first_error_s": null,
+      "kind": "freeze",
+      "language": "typescript",
+      "longest_operation_s": [
+        44.912,
+        44.923
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [],
+      "errors": [
+        0,
+        0
+      ],
+      "first_error_s": null,
+      "kind": "freeze",
+      "language": "cpp",
+      "longest_operation_s": [
+        44.907,
+        44.908
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [],
+      "errors": [
+        0,
+        0
+      ],
+      "first_error_s": null,
+      "kind": "freeze",
+      "language": "python",
+      "longest_operation_s": [
+        44.907,
+        44.909
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [],
+      "errors": [
+        0,
+        0
+      ],
+      "first_error_s": null,
+      "kind": "freeze",
+      "language": "typescript",
+      "longest_operation_s": [
+        44.906,
+        44.908
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        15.0,
+        15.098
+      ],
+      "kind": "partition",
+      "language": "cpp",
+      "longest_operation_s": [
+        15.003,
+        15.004
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.018,
+        0.022
+      ],
+      "repetitions": 5,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        15.013,
+        15.111
+      ],
+      "kind": "partition",
+      "language": "python",
+      "longest_operation_s": [
+        15.013,
+        15.017
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.025,
+        0.026
+      ],
+      "repetitions": 5,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        30.008,
+        30.016
+      ],
+      "kind": "partition",
+      "language": "typescript",
+      "longest_operation_s": [
+        29.912,
+        29.919
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.017,
+        0.032
+      ],
+      "repetitions": 5,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        45.0,
+        45.001
+      ],
+      "kind": "partition",
+      "language": "cpp",
+      "longest_operation_s": [
+        44.905,
+        44.907
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.008,
+        0.011
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        45.001,
+        45.002
+      ],
+      "kind": "partition",
+      "language": "python",
+      "longest_operation_s": [
+        44.905,
+        44.908
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.01,
+        0.013
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        45.001,
+        45.003
+      ],
+      "kind": "partition",
+      "language": "typescript",
+      "longest_operation_s": [
+        44.904,
+        44.907
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.009,
+        0.012
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.0,
+        0.096
+      ],
+      "kind": "refuse",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.0,
+        0.006
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.112,
+        0.114
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.0,
+        0.096
+      ],
+      "kind": "refuse",
+      "language": "python",
+      "longest_operation_s": [
+        0.0,
+        0.006
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.119,
+        0.122
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.096
+      ],
+      "kind": "refuse",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.0,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.112,
+        0.115
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.094,
+        0.096
+      ],
+      "kind": "refuse",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.101,
+        0.105
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.0,
+        0.096
+      ],
+      "kind": "refuse",
+      "language": "python",
+      "longest_operation_s": [
+        0.0,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.101,
+        0.108
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.096
+      ],
+      "kind": "refuse",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.0,
+        0.006
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.102,
+        0.107
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        0,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.001
+      ],
+      "kind": "reset",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.005,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.111
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        0,
+        1
+      ],
+      "first_error_s": [
+        0.0,
+        0.0
+      ],
+      "kind": "reset",
+      "language": "python",
+      "longest_operation_s": [
+        0.005,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.123
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        0,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.001
+      ],
+      "kind": "reset",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.004,
+        0.004
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.111
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.096
+      ],
+      "kind": "reset",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.0,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.105,
+        0.206
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.096
+      ],
+      "kind": "reset",
+      "language": "python",
+      "longest_operation_s": [
+        0.0,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.106,
+        0.209
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.001,
+        0.096
+      ],
+      "kind": "reset",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.0,
+        0.005
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.105,
+        0.21
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.094,
+        0.096
+      ],
+      "kind": "restart",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.0,
+        0.001
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.225
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.096
+      ],
+      "kind": "restart",
+      "language": "python",
+      "longest_operation_s": [
+        0.001,
+        0.001
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.233
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "clickhouse",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.097
+      ],
+      "kind": "restart",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.0,
+        0.001
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.223
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.094,
+        0.096
+      ],
+      "kind": "restart",
+      "language": "cpp",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.096
+      ],
+      "kind": "restart",
+      "language": "python",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    },
+    {
+      "all_named": true,
+      "engine": "postgres",
+      "error_classes": [
+        "EngineError"
+      ],
+      "errors": [
+        1,
+        1
+      ],
+      "first_error_s": [
+        0.095,
+        0.096
+      ],
+      "kind": "restart",
+      "language": "typescript",
+      "longest_operation_s": [
+        0.0,
+        0.0
+      ],
+      "never_recovered": 0,
+      "recovery_s": [
+        0.0,
+        0.0
+      ],
+      "repetitions": 6,
+      "stuck": 0
+    }
+  ],
+  "fault_seconds": 45.0,
+  "host": {
+    "cpu": "AMD EPYC 9R45",
+    "cpus": 4,
+    "kernel": "7.0.0-1018-aws",
+    "memory": "16032468 kB",
+    "system": "Ubuntu 26.04 LTS"
+  },
+  "max_recovery_s": 0.233,
+  "passed": true,
+  "period_ms": 100,
+  "recovery_observations": 213,
+  "release_commit": "d990add7c37e76efd2e0f87e662187cf39eb1247",
+  "runtime": {
+    "node": "v22.22.1",
+    "python": "Python 3.14.4"
+  },
+  "skipped": 30921,
+  "suspended_s": 0.0,
+  "unavailable": 16285,
+  "version": "0.3.0",
+  "workers": {
+    "cpp-clickhouse": {
+      "exit_code": 0,
+      "failed_checks": 0,
+      "oracle": {
+        "acknowledged": 171278,
+        "acknowledged_present": 171278,
+        "breach_count": 0,
+        "breaches": [],
+        "failed": 4,
+        "failed_absent": 0,
+        "failed_present": 4,
+        "passed": true
+      },
+      "p99_max_ratio": 1.297,
+      "peak_descriptors": 7,
+      "peak_rss_kib": 18500,
+      "quiet_skipped": 0,
+      "rss_kib": {
+        "bound_kib": 34772.0,
+        "last_hour_kib": 18488,
+        "second_hour_kib": 18388.0
+      },
+      "stuck_operations": 0,
+      "threads": [
+        2
+      ],
+      "totals": {
+        "count": 42826,
+        "error_EngineError": 30,
+        "get": 599413,
+        "scan": 42809,
+        "write": 171278
+      },
+      "unnamed_errors": 0
+    },
+    "cpp-postgres": {
+      "exit_code": 0,
+      "failed_checks": 0,
+      "oracle": {
+        "acknowledged": 385152,
+        "acknowledged_present": 385152,
+        "breach_count": 0,
+        "breaches": [],
+        "failed": 2,
+        "failed_absent": 1,
+        "failed_present": 1,
+        "passed": true
+      },
+      "p99_max_ratio": 1.189,
+      "peak_descriptors": 6,
+      "peak_rss_kib": 18576,
+      "quiet_skipped": 16,
+      "rss_kib": {
+        "bound_kib": 34924.0,
+        "last_hour_kib": 18576,
+        "second_hour_kib": 18540.0
+      },
+      "stuck_operations": 0,
+      "threads": [
+        2
+      ],
+      "totals": {
+        "count": 42803,
+        "error_EngineError": 30,
+        "get": 385127,
+        "scan": 42803,
+        "write": 385152
+      },
+      "unnamed_errors": 0
+    },
+    "python-clickhouse": {
+      "exit_code": 0,
+      "failed_checks": 0,
+      "oracle": {
+        "acknowledged": 171275,
+        "acknowledged_present": 171275,
+        "breach_count": 0,
+        "breaches": [],
+        "failed": 7,
+        "failed_absent": 1,
+        "failed_present": 6,
+        "passed": true
+      },
+      "p99_max_ratio": 1.297,
+      "peak_descriptors": 6,
+      "peak_rss_kib": 60420,
+      "quiet_skipped": 0,
+      "rss_kib": {
+        "bound_kib": 72444.0,
+        "last_hour_kib": 60420,
+        "second_hour_kib": 56060.0
+      },
+      "stuck_operations": 0,
+      "threads": [
+        2
+      ],
+      "totals": {
+        "count": 42826,
+        "error_EngineError": 30,
+        "get": 599412,
+        "scan": 42809,
+        "write": 171275
+      },
+      "unnamed_errors": 0
+    },
+    "python-postgres": {
+      "exit_code": 0,
+      "failed_checks": 0,
+      "oracle": {
+        "acknowledged": 385150,
+        "acknowledged_present": 385150,
+        "breach_count": 0,
+        "breaches": [],
+        "failed": 3,
+        "failed_absent": 1,
+        "failed_present": 2,
+        "passed": true
+      },
+      "p99_max_ratio": 1.091,
+      "peak_descriptors": 7,
+      "peak_rss_kib": 72088,
+      "quiet_skipped": 17,
+      "rss_kib": {
+        "bound_kib": 72380.0,
+        "last_hour_kib": 72016,
+        "second_hour_kib": 55996.0
+      },
+      "stuck_operations": 0,
+      "threads": [
+        2
+      ],
+      "totals": {
+        "count": 42803,
+        "error_EngineError": 30,
+        "get": 385127,
+        "scan": 42803,
+        "write": 385150
+      },
+      "unnamed_errors": 0
+    },
+    "typescript-clickhouse": {
+      "exit_code": 0,
+      "failed_checks": 0,
+      "oracle": {
+        "acknowledged": 171277,
+        "acknowledged_present": 171277,
+        "breach_count": 0,
+        "breaches": [],
+        "failed": 4,
+        "failed_absent": 0,
+        "failed_present": 4,
+        "passed": true
+      },
+      "p99_max_ratio": 1.189,
+      "peak_descriptors": 22,
+      "peak_rss_kib": 98284,
+      "quiet_skipped": 0,
+      "rss_kib": {
+        "bound_kib": 104738.0,
+        "last_hour_kib": 97876,
+        "second_hour_kib": 88354.0
+      },
+      "stuck_operations": 0,
+      "threads": [
+        7
+      ],
+      "totals": {
+        "count": 42826,
+        "error_EngineError": 24,
+        "get": 599414,
+        "scan": 42809,
+        "write": 171277
+      },
+      "unnamed_errors": 0
+    },
+    "typescript-postgres": {
+      "exit_code": 0,
+      "failed_checks": 0,
+      "oracle": {
+        "acknowledged": 385150,
+        "acknowledged_present": 385150,
+        "breach_count": 0,
+        "breaches": [],
+        "failed": 3,
+        "failed_absent": 2,
+        "failed_present": 1,
+        "passed": true
+      },
+      "p99_max_ratio": 1.091,
+      "peak_descriptors": 22,
+      "peak_rss_kib": 79432,
+      "quiet_skipped": 17,
+      "rss_kib": {
+        "bound_kib": 92700.0,
+        "last_hour_kib": 78536,
+        "second_hour_kib": 76316.0
+      },
+      "stuck_operations": 0,
+      "threads": [
+        11
+      ],
+      "totals": {
+        "count": 42803,
+        "error_EngineError": 30,
+        "get": 385127,
+        "scan": 42803,
+        "write": 385150
+      },
+      "unnamed_errors": 0
+    }
+  }
+}

@@ -29,6 +29,15 @@ this existing at all rather than a description of one.
    engine.** In practice that means the migration's own backfill, which is idempotent by
    construction. Your `save()` is not retried by us.
 
+## After a lost write response
+
+In the [24-hour fault trial](qualification/library-soak/README.md) with Python,
+TypeScript and C++, all 1,669,282 acknowledged writes were present. Of 23 writes
+that reported an error, 18 were present and five were absent. Reconnecting
+restores the ability to make requests. Before issuing a replacement write,
+check the original key and the expected values or use an application operation
+that can safely be repeated.
+
 ## The failures, one row each
 
 | What failed | What your call does | What is retried | What can be lost | Pinned by |
