@@ -28,9 +28,8 @@ implementation that does not pass the Tier 0 vectors is not an SDE library, whoe
 
 The engines column carries **dialect identifiers**, not product names: they are what a hand-written
 layout and `schema_statements(dialect=...)` take, so they are the spelling a client actually types.
-Requirement 17.5 is where the real cost of this table lives: four languages times two engines is
-eight driver integrations, and each of them needs its own transaction-semantics tests. Two of the
-eight exist per row above. `postgres` is PostgreSQL and `orderbook` is our own L2 orderbook engine,
+Each library and engine combination in the table needs its own transaction-semantics tests
+under requirement 17.5. `postgres` is PostgreSQL and `orderbook` is our own L2 orderbook engine,
 whose schema is fixed in its own source — a group either is that shape or it cannot be placed there, and rendering DDL for it
 yields no statements rather than no tables. `elasticsearch` is Elasticsearch 9: an index per entity,
 documents addressed by their key's digest, and the text index behind `Session.search` (format
@@ -59,12 +58,9 @@ a client's process than a promise in a signature. The split follows the tiers ex
 and including telemetry touches a socket. A session is *opened* rather than constructed, because the
 forward-only map check reads a table, so a caller cannot hold one whose check has not run.
 
-**Its ClickHouse adapter has no driver dependency.** The official Node client requires Node 20 and
-this package supports 18 to 22 with all three in CI; dropping 18 would narrow a published claim to
-gain a dependency, and pinning a superseded client version is the conflict the zero-dependency rule
-exists to avoid. ClickHouse's HTTP interface needs no client. One consequence is an improvement: the
-adapter owns both of its timeouts rather than inheriting a driver's defaults, which is how the
-reference implementation came to discover that its own ClickHouse connect timeout never fired.
+**Its ClickHouse adapter has no driver dependency.** The adapter uses the ClickHouse HTTP
+interface directly and manages its own connection and receive timeouts. This package
+supports Node 18 through 26. CI covers 18, 20, 22, 24 and 26.
 
 **It has no `explain`.** Validating an analyst's SQL against a live engine (requirement 19.4) is a
 Python feature today. Nothing about it is language-specific; it is simply not written here, and a
@@ -122,11 +118,11 @@ The tier in the table above is checked against each library's own `TIER` constan
 a list that says one thing while the code says another is the failure requirement 17.6 exists to
 prevent, and prose does not fail.
 
-**`pip install smart-data-engine-sdk` installs `0.2.0`, and `npm install @smart-data-engines/sde`
-installs `0.2.0`**, both published by the release workflow on 10 October 2026, with attestations on
-PyPI and provenance on npm. They add our orderbook engine as the third engine and change what a
-caller depends on, which is why the number is not a patch ([`CHANGELOG.md`](../CHANGELOG.md)).
-Before them came `0.1.0`, the first release, on both registries on 27 September, and `0.1.1`, a
+**`pip install smart-data-engine-sdk` installs `0.3.0`, and `npm install @smart-data-engines/sde`
+installs `0.3.0`**. Both were published on 18 December 2026 with registry provenance and
+[signed bills of materials](publishing.md#56-the-bill-of-materials-of-each-artefact).
+Read the [upgrade guide](upgrading.md) for the changes from 0.2.0, which added the orderbook engine.
+Earlier versions include `0.1.0`, the first release, on both registries on 27 September, and `0.1.1`, a
 Python patch of 28 September that fixes recovery of an interrupted PostgreSQL index build. The name
 was claimed on PyPI on 12 September with a development release, and the release candidates
 `0.1.0rc1` and `0.1.0-rc.1` came through the same workflow earlier on 27 September. The one npm
@@ -156,9 +152,9 @@ SDE one.
 
 Generation-bearing Session maps (contract 4) are supported with PostgreSQL and ClickHouse native
 write fences. The orderbook engine has none, so from contract 6 its group carries no generation and
-never moves, while the other groups in the same map do. Both libraries read contract 6 and both
-have an orderbook adapter; the TypeScript one speaks the engine's TCP protocol only, because the
-in-process mode loads the engine's shared library. Details: [generation-maps.md](generation-maps.md)
+never moves, while the other groups in the same map do. All three libraries read contract 6
+and have an orderbook adapter. TypeScript and C++ use TCP. Python also supports
+in-process access through the engine's shared library. See [generation-maps.md](generation-maps.md)
 and [orderbook.md](orderbook.md).
 
 ## Not started
@@ -181,6 +177,6 @@ support claim we cannot keep, and a fourth and fifth implementation to hold in s
 contract change. What they produced is written down in
 [`implementing.md`](implementing.md#the-measurement).
 
-Both Tier 2 implementations provide [logical reads and exact summaries](logical-reads.md),
+All three Tier 2 implementations provide [logical reads and exact summaries](logical-reads.md),
 with the shared `query/` family and native PostgreSQL/ClickHouse tests. These APIs preserve
 existing migration checkpoint ordering and require a declared complete page key.

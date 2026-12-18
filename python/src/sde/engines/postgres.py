@@ -743,7 +743,7 @@ class PostgresEngine:
                 # statement by the simple protocol, where PostgreSQL runs every statement of the
                 # string: a query of `SELECT 1; COMMIT; DELETE ...` ended the read-only transaction
                 # and deleted in a new, read-write one, and the plan came back as if nothing had
-                # happened (SDE-97, measured). The extended protocol takes one statement and
+                # happened in the live test. The extended protocol takes one statement and
                 # refuses a string of several before any of them runs; `binary=True` is what
                 # makes psycopg use it for a statement without parameters.
                 cursor.execute(f"EXPLAIN (FORMAT JSON) {sql}", binary=True)

@@ -1,6 +1,6 @@
 # Logical reads and exact summaries
 
-Python and TypeScript sessions expose bounded `scan`, exact `count` and numeric `summarize`
+Python, TypeScript and C++ sessions expose bounded `scan`, exact `count` and numeric `summarize`
 operations on PostgreSQL and ClickHouse. Applications name entities and fields. The SDK compiles
 native queries, using the selected materialization from the loaded map; no request visits the
 control plane.
