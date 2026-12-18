@@ -73,12 +73,15 @@ def test_the_copies_of_four_million_keys_are_counted_in_a_small_memory_budget() 
             DUPLICATES_SQL, parameters=station, settings={**DUPLICATES_SETTINGS, **BUDGET}
         ).result_rows
         assert [count for _at, count in found] == [2]
+        # The negative control must keep all groups in memory. ClickHouse 26.9
+        # can spill at a fraction of available memory even with the byte threshold
+        # disabled. The 24.8 server does not recognize the ratio setting.
+        no_spill = {**BUDGET, "max_bytes_before_external_group_by": 0}
+        ratio = "max_bytes_ratio_before_external_group_by"
+        if ratio in client.server_settings:
+            no_spill[ratio] = 0
         with pytest.raises(Exception, match=r"MEMORY_LIMIT_EXCEEDED|memory limit"):
-            client.query(
-                FIRST_DAY,
-                parameters=station,
-                settings={**BUDGET, "max_bytes_before_external_group_by": 0},
-            )
+            client.query(FIRST_DAY, parameters=station, settings=no_spill)
     finally:
         admin.command(f"DROP DATABASE IF EXISTS {database} SYNC")
 
