@@ -109,7 +109,7 @@ By release, for the two libraries on a registry:
 
 **Backwards compatible, forwards strict.** A library reads every earlier map contract with its
 meaning unchanged, and refuses a later one by its number: what came after it cannot be known, so it
-is not guessed. Two things follow.
+is not guessed. Three upgrade rules follow.
 - **Upgrade the libraries before a map of a newer contract reaches them.** A service still on a
   library that reads 1 to 5 refuses a contract-6 map whole when it loads it.
 - **Upgrade the operator before a packet of a newer protocol reaches it.** `sde-operator` refuses a

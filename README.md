@@ -55,16 +55,15 @@ start, and never revisit, because moving a live table is a project rather than a
 colocation groups, operation shapes, placement maps with signature verification, routing, hashed
 identifiers, telemetry aggregated into a window document, schema rendered as a value, participation
 in a migration that runs while the application serves traffic, query plans read back from a live
-server, and **three engine adapters** — PostgreSQL, ClickHouse and the
+server, and **four engine adapters** across the libraries — PostgreSQL, ClickHouse, Elasticsearch and the
 [orderbook engine](https://github.com/Smart-Data-Engines/low-cost-and-low-latency-orderbook-dbengine).
-The first two create their own schema and read and write through it.
+The first three create a schema or index and read and write through it.
 
 Two engines is the first point at which any of this means anything. Between a row store and a column
 store lies the decision most applications get wrong once, at the start, and never revisit; with one
 adapter there was nothing to choose between.
 
-The third is a different kind of engine and it changed something about this library rather than
-adding to it. It stores L2 orderbook depth in a shape fixed in its own C++ source, so there is no
+The orderbook engine stores L2 depth in a shape fixed in its own C++ source, so there is no
 `CREATE TABLE` to send it and the relationship inverts: for PostgreSQL and ClickHouse you declare a
 model and we choose the physical schema, and here the engine has already chosen. A group either *is*
 that shape or it cannot be placed there, and `sde.ORDERBOOK_SHAPE` is the shape.
@@ -84,7 +83,7 @@ Smoothing any of those over had only bad forms. Mapping a client's field names o
 would mean guessing which declared field is the price from what it is called, and reasoning from a
 name is what this library refuses everywhere else.
 
-The pair is also what makes a claim checkable that was previously only stated. `save()` the same value
+The PostgreSQL and ClickHouse adapters share an agreement test. `save()` the same value
 through both adapters, read it back from each, and the two results have to be equal — in content *and*
 in Python type. That test found two divergences the moment it existed: a naive `datetime` landed in
 PostgreSQL as 12:00 and in ClickHouse as 10:00, and a `timestamptz` came back timezone-aware from one
@@ -122,8 +121,9 @@ artifacts under mixed traffic and checks scheduled latency, native recovery and 
 ownership for concurrent applications.
 The [Weather starter](docs/weather-starter.md) provides a local setup, restricted runtime clients in
 Python/TypeScript, measured telemetry, operator handoffs and an ownership-checked reset. It ships in the
-current releases, `smart-data-engine-sdk` 0.2.0 and `@smart-data-engines/sde` 0.2.0, and the runbook
-distinguishes this demo from production qualification.
+current releases, [`smart-data-engine-sdk` 0.3.0](https://pypi.org/project/smart-data-engine-sdk/0.3.0/)
+and [`@smart-data-engines/sde` 0.3.0](https://www.npmjs.com/package/@smart-data-engines/sde/v/0.3.0).
+Read the [upgrade guide](docs/upgrading.md) before updating from 0.2.0.
 
 
 What does not exist yet is a library in any other language than these three: `java/` and `rust/`
@@ -132,8 +132,8 @@ below has been rewritten.
 
 | Library | Tier | Status |
 |---|---|---|
-| [`python/`](python/) | 0 and 1, plus 2 for PostgreSQL, ClickHouse and the orderbook engine, plus hashing | reference implementation |
-| [`typescript/`](typescript/) | 0, 1 and 2 for PostgreSQL and ClickHouse, plus hashing | passes the same vectors, byte for byte |
+| [`python/`](python/) | 0, 1 and 2 for PostgreSQL, ClickHouse, Elasticsearch and the orderbook engine, plus hashing | reference implementation |
+| [`typescript/`](typescript/) | 0, 1 and 2 for PostgreSQL, ClickHouse, Elasticsearch and the orderbook engine, plus hashing | passes the same vectors, byte for byte |
 | [`cpp/`](cpp/) | 0, 1 and 2 for PostgreSQL, ClickHouse and the orderbook engine, plus hashing | passes every vector of its tiers; built from source with CMake |
 | `java/`, `rust/`, then C#, Go, Kotlin, PHP, Ruby | — | contributions welcome; the contract now has three implementations, which is what made it safe to invite them |
 
@@ -295,8 +295,8 @@ the Go code is not.
 
 ### What the fifth implementation found
 
-**C++**, on 6 October 2026, and this one stays: [`cpp/`](cpp/) is a supported library at Tier 0 with
-hashing, its engines next. It is a different measurement from the two above, and says so. The
+**C++** began at Tier 0 with hashing on 6 October 2026. Today [`cpp/`](cpp/) supports Tier 2
+for PostgreSQL, ClickHouse and the orderbook engine. The
 reference's source was open while it was written, because a library that must give the same answers
 and the same messages on documents the vectors never show it is a port of behaviour, not only of the
 contract.
