@@ -76,13 +76,18 @@ def cleanup_dsn(dsn: str) -> str:
 
 
 @contextmanager
-def runtime_roles(dialect: str, *, operator_login: bool = False) -> Iterator[Roles]:
+def runtime_roles(
+    dialect: str, *, operator_login: bool = False, private_engine: bool = False
+) -> Iterator[Roles]:
     """A schema or database of its own, with a restricted runtime login on it.
 
     ``operator_login`` (ClickHouse) makes the operator a login of its own rather than the
     server's administrator, as a deployment with an administrator beside it has it: everything
     on its database with grant option, and the system tables it reads. No global grant, so a
     login left behind by a killed run covers no other test's tables.
+
+    Only the soak owns disposable server directories. In that case the coordinator
+    removes the entire server after judgement, or keeps it intact for a retry.
     """
     assert dialect == "clickhouse" or not operator_login, "PostgreSQL's operator is the DSN's"
     dsn = os.environ.get("SDE_POSTGRES_DSN" if dialect == "postgres" else "SDE_CLICKHOUSE_DSN")
@@ -121,11 +126,14 @@ def runtime_roles(dialect: str, *, operator_login: bool = False) -> Iterator[Rol
             finally:
                 if runtime:
                     runtime.close()
-                operator._cx.execute(
-                    sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(name))
-                )
-                if created:
-                    operator._cx.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(username)))
+                if not private_engine:
+                    operator._cx.execute(
+                        sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(name))
+                    )
+                    if created:
+                        operator._cx.execute(
+                            sql.SQL("DROP ROLE {}").format(sql.Identifier(username))
+                        )
     else:
         parts = urlsplit(dsn)
         with ClickHouseEngine(dsn) as root:
@@ -176,12 +184,13 @@ def runtime_roles(dialect: str, *, operator_login: bool = False) -> Iterator[Rol
                     runtime.close()
                 # A large run can leave many physical parts to delete. This is outside the
                 # workload, and a short runtime receive timeout must not become its cleanup SLA.
-                with ClickHouseEngine(cleanup_dsn(dsn)) as cleanup:
-                    cleanup._cx.command(f"DROP DATABASE IF EXISTS {name} SYNC")
-                    if created:
-                        cleanup._cx.command(f"DROP USER {username}")
-                    if operator_user:
-                        cleanup._cx.command(f"DROP USER IF EXISTS {operator_user}")
+                if not private_engine:
+                    with ClickHouseEngine(cleanup_dsn(dsn)) as cleanup:
+                        cleanup._cx.command(f"DROP DATABASE IF EXISTS {name} SYNC")
+                        if created:
+                            cleanup._cx.command(f"DROP USER {username}")
+                        if operator_user:
+                            cleanup._cx.command(f"DROP USER IF EXISTS {operator_user}")
 
 
 @contextmanager

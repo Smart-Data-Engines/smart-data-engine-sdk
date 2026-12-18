@@ -1,9 +1,11 @@
 /** Old and newly opened TypeScript sessions share the Python operator's staged source. */
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { buildModel, canonicalBytes, entity, loadMap, loadStagingPlan, neutralDeclaration,
   prepareSchema, Session, stagingTableName, T, verificationRequest, WATERMARK_TABLE } from '../src/index.js'
@@ -43,12 +45,21 @@ it.skipIf(!LIVE).each(['postgres', 'clickhouse'] as const)('stages and switches 
         await roles[sourceName].grant('initial_events'); await pg.grant(WATERMARK_TABLE); await ch.grant(WATERMARK_TABLE)
         const old = await Session.open(model, placement, runtime, { projectId })
         await old.save('Event', { id: 1n, value: 11 })
-        const execute = (packet: Record<string, any>): any => JSON.parse(execFileSync(resolve('../python/.venv/bin/python'),
-          [resolve('../python/tests/_staging_driver.py')], { input: JSON.stringify({ directory, model: neutralDeclaration(model),
+        // The operator can outlast ClickHouse's keep-alive. Let Node retire the
+        // idle socket while Python runs, before the next session uses the pool.
+        const execute = async (packet: Record<string, any>): Promise<any> => {
+          const input = JSON.stringify({ directory, model: neutralDeclaration(model),
             project_id: projectId, public_key: publicKey.toString('hex'), plan: packet,
             operators: { postgres: pg.operatorDsn, clickhouse: ch.operatorDsn },
-            runtime: { postgres: pg.runtimeDsn, clickhouse: ch.runtimeDsn } }), encoding: 'utf8', timeout: 45000 }))
-        const staged = execute(staging)
+            runtime: { postgres: pg.runtimeDsn, clickhouse: ch.runtimeDsn } })
+          const run = promisify(execFile)(resolve('../python/.venv/bin/python'),
+            [resolve('../python/tests/_staging_driver.py')], { encoding: 'utf8', timeout: 45000 })
+          const stdin = run.child.stdin
+          if (!stdin) throw new Error('the staging operator needs a private input pipe')
+          const [{ stdout }] = await Promise.all([run, pipeline([input], stdin)])
+          return JSON.parse(stdout)
+        }
+        const staged = await execute(staging)
         expect(staged.outcome).toBe('prepared'); expect(staged.map_fingerprint).toBe(parsed.prepared.fingerprint)
         await old.save('Event', { id: 2n, value: 22 })
         const activeMap = () => loadMap(JSON.parse(readFileSync(join(directory, 'active-map.json'), 'utf8')), { model, publicKey })
@@ -62,7 +73,7 @@ it.skipIf(!LIVE).each(['postgres', 'clickhouse'] as const)('stages and switches 
           success: signed({ ...before, map_version: 3, groups: { Event: { write_epoch: 3, source: copy } } }),
           abort: signed({ ...before, map_version: 4, groups: { Event: { write_epoch: 2, source } } }),
           verification: request.asRecord(), pause_budget_ms: 30000, query_impact_digest: 'a'.repeat(64) })
-        expect(execute(packet).outcome).toBe('success')
+        expect((await execute(packet)).outcome).toBe('success')
         const moved = await Session.open(model, activeMap(), runtime, { projectId })
         for (const id of [1n, 2n, 3n]) expect(await moved.get('Event', { id })).toEqual({ id, value: Number(id) * 11 })
         await expect(old.get('Event', { id: 1n })).rejects.toThrow()

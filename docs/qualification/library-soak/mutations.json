@@ -1,0 +1,218 @@
+{
+  "results": [
+    {
+      "detected_as_expected": true,
+      "failed": [],
+      "name": "baseline"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_reset_reaches_the_application_as_a_reset",
+        "test_a_refusal_resets_open_connections_and_refuses_new_ones",
+        "test_an_engine_that_is_down_is_a_reset"
+      ],
+      "name": "a reset sent as an end of stream"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_stall_moves_nothing_and_keeps_the_connection"
+      ],
+      "name": "a stall that moves bytes"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_refusal_resets_open_connections_and_refuses_new_ones"
+      ],
+      "name": "a refusal that keeps listening"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_refusal_resets_open_connections_and_refuses_new_ones"
+      ],
+      "name": "no listener after a refusal"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_an_end_of_stream_is_a_half_close_in_both_directions"
+      ],
+      "name": "an end of stream sent as a reset"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_missing_acknowledged_write_is_a_breach",
+        "test_a_transaction_in_part_is_a_breach_acknowledged_or_not",
+        "test_two_copies_of_one_fill_cannot_complete_a_transaction",
+        "test_bad_fill_key_is_a_breach_and_other_transactions_are_still_checked",
+        "test_a_batch_in_part_is_a_breach",
+        "test_an_extra_logical_copy_cannot_replace_a_missing_reading"
+      ],
+      "name": "a missing acknowledged write not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_value_other_than_the_one_written_is_a_breach",
+        "test_replay_preserves_physical_and_logical_failures"
+      ],
+      "name": "an order's values not compared"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_transaction_in_part_is_a_breach_acknowledged_or_not",
+        "test_two_copies_of_one_fill_cannot_complete_a_transaction",
+        "test_bad_fill_key_is_a_breach_and_other_transactions_are_still_checked"
+      ],
+      "name": "a transaction in part not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_row_above_the_highest_attempted_is_a_breach"
+      ],
+      "name": "a row beyond the attempted not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_batch_in_part_is_a_breach",
+        "test_an_extra_logical_copy_cannot_replace_a_missing_reading"
+      ],
+      "name": "a batch in part not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_key_with_two_physical_rows_is_a_write_sent_twice"
+      ],
+      "name": "a key written twice not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_naive_timestamp_from_a_driver_is_utc"
+      ],
+      "name": "a driver's naive timestamp not read as UTC"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_return_later_than_a_minute_is_a_breach"
+      ],
+      "name": "a late return not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_an_error_outside_the_hierarchy_is_a_breach"
+      ],
+      "name": "an unnamed error not a breach"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_p99_drift_beyond_twice_the_second_hour_is_a_breach"
+      ],
+      "name": "a drift not judged"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_rss_growth_beyond_its_bound_is_a_breach",
+        "test_complete_writes_cannot_erase_a_workers_memory_breach"
+      ],
+      "name": "RSS growth not judged"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_descriptors_that_do_not_return_after_a_fault_are_a_breach"
+      ],
+      "name": "descriptors not judged"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_an_error_belongs_to_one_fault_only"
+      ],
+      "name": "a fault's window open past the next fault"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_the_return_is_measured_after_the_last_error_of_the_fault"
+      ],
+      "name": "a return measured after the first error"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_the_time_a_machine_slept_is_boottime_ahead_of_monotonic"
+      ],
+      "name": "sleep not seen"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_one_slow_hour_at_the_end_is_not_a_drift"
+      ],
+      "name": "drift judged on the last hour alone"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_a_run_still_going_is_read_to_its_last_sample"
+      ],
+      "name": "a run in progress read to its start"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [],
+      "name": "CONTROL the number of breaches kept"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_only_complete_reports_allow_removing_the_private_data[judge]",
+        "test_only_complete_reports_allow_removing_the_private_data[write]",
+        "test_only_complete_reports_allow_removing_the_private_data[summary]"
+      ],
+      "name": "delete when a report is incomplete"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_only_the_soak_owns_the_engines_after_a_failed_judge[True]"
+      ],
+      "name": "drop a private fixture after restart"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_two_copies_of_one_fill_cannot_complete_a_transaction",
+        "test_replay_preserves_physical_and_logical_failures"
+      ],
+      "name": "accept the same fill twice"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [
+        "test_complete_writes_cannot_erase_a_workers_memory_breach"
+      ],
+      "name": "erase replay memory finding"
+    },
+    {
+      "detected_as_expected": true,
+      "failed": [],
+      "name": "restored"
+    }
+  ],
+  "revision": "f0f75b43d3e5f6772a4abcf91c61ebc51f302a2d",
+  "tests": 76
+}
