@@ -53,7 +53,7 @@ from .logging import log
 from .migration import precision_refusal
 from .model import LogicalModel
 from .physical import PhysicalFinding
-from .placement import Materialization, PlacementMap
+from .placement import Materialization, PlacementMap, check_layout_entities
 from .query import (
     MAX_PAGE_ROWS,
     NumericSummary,
@@ -71,6 +71,7 @@ from .query import (
     summary_scale,
 )
 from .routing import Router
+from .schema import POSTGRES_IDENTIFIER_ERROR, postgres_layout_too_long
 from .search import (
     DEFAULT_MAX_EXAMINED,
     MAX_EXAMINED,
@@ -266,10 +267,15 @@ class Session:
             if spot is None:
                 continue
             for material in spot.all():
-                zone = zone_refusal(
-                    model, group.name, material.id, material.layout,
-                    self._engines[material.engine].dialect,
-                )
+                where = f"group {group.name!r}: {material.id!r}"
+                check_layout_entities(material.layout, where, self._admission.keys())
+                dialect = self._engines[material.engine].dialect
+                if dialect == "postgres" and postgres_layout_too_long(
+                    material.layout,
+                    (c for member in group.members for c in self._admission[member].declared),
+                ):
+                    raise MapError(f"{where}: {POSTGRES_IDENTIFIER_ERROR}")
+                zone = zone_refusal(model, group.name, material.id, material.layout, dialect)
                 if zone is not None:
                     raise MapError(zone)
 

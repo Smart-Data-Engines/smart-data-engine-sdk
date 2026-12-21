@@ -1,0 +1,6 @@
+{
+  "error": "MapError",
+  "stage": "session",
+  "match": "PostgreSQL identifier exceeds 63 UTF-8 bytes",
+  "why": "An overlong table in a derived layout must be refused before the first engine call, even on a legacy map."
+}

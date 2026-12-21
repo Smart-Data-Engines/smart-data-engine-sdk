@@ -1,0 +1,42 @@
+{
+  "contract": 4,
+  "model_version": "97e4565c1d43c004",
+  "map_version": 1,
+  "groups": {
+    "\ud83d\ude00": {
+      "source": {
+        "id": "second",
+        "engine": "warehouse",
+        "layout": {
+          "tables": {
+            "\ud83d\ude00": "\ud83d\ude00"
+          },
+          "columns": {
+            "\ud83d\ude00": {
+              "id": "bigint"
+            }
+          }
+        }
+      },
+      "write_epoch": 2
+    },
+    "\ue000": {
+      "source": {
+        "id": "first",
+        "engine": "warehouse",
+        "layout": {
+          "tables": {
+            "\ue000": "\ue000"
+          },
+          "columns": {
+            "\ue000": {
+              "id": "bigint"
+            }
+          }
+        }
+      },
+      "write_epoch": 2
+    }
+  },
+  "project_id": "11111111111111111111111111111111"
+}

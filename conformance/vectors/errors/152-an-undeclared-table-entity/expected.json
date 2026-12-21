@@ -1,0 +1,6 @@
+{
+  "error": "MapError",
+  "stage": "map",
+  "match": "layout names unknown entity 'Unknown'",
+  "why": "A model-bound map has the right group but includes a table for an entity outside the model. Refuse it while loading, before session construction."
+}

@@ -705,6 +705,10 @@ where data is written:
 - `groups` is a non-empty object (`errors/108`): a map that places nothing is refused, with a model
   or without one.
 - Every group in the model must be placed.
+- With a model, every owner in `tables` and `columns` must name a declared entity,
+  including on copies (`errors/152`, `errors/153`). The check uses the entire model
+  because early contracts allowed a layout to include other groups' tables.
+  Explicit maps loaded without a model are checked when the session binds one.
 - **No group may be placed that the model does not have.** The converse of the rule above, and it
   needs saying separately: checking one direction reads as checking both. Python fell through to a
   lookup on the model's groups and raised a bare `KeyError`; TypeScript accepted the map in silence.
@@ -739,9 +743,8 @@ where data is written:
 - **From contract 4, a copy's table is named by nothing else in the map.** A table one engine holds
   for a derived copy may not be named by another materialisation too - a source or a copy, of any
   group - nor for another entity of the same copy (`errors/151`). Names are compared as the map
-  spells them: two PostgreSQL names that differ only after their 63rd byte, which the server
-  truncates to one, are not caught here; `prepare_schema` refuses a table whose name the server
-  truncated, and the operator looks every name up as the server resolves it (§7r). Named twice, the application's
+  spells them. The PostgreSQL byte limit is enforced once the dialect is known (§7a).
+  The operator also checks native identities (§7r). Named twice, the application's
   writes, a backfill, a cutover's refill and an erasure meant for the one land in the other, and the
   copy's mark (§7r) cannot tell them apart, since both are this project's. Two sources naming one
   table are left as they were: a source is taken as the map names it, and the maps of contracts 1
@@ -1275,7 +1278,18 @@ Every statement is idempotent, and that is not decoration: a statement that is c
 deployment that works until the first restart. The `schema/` statements are executed against a real
 PostgreSQL and a real ClickHouse **twice each** for that reason.
 
-Four things a renderer refuses rather than approximating:
+**PostgreSQL identifiers.** The portable limit for a physical table, column or
+index name is 63 bytes in UTF-8, measured before SQL quoting. The PostgreSQL
+renderer raises `EngineError` above that limit. A session applies the same
+bound to each source and derived layout assigned to a PostgreSQL adapter,
+including index columns and implicit columns from the model. It raises
+`MapError` before the first engine call, even on maps without generations.
+An engine alias is insufficient to identify its dialect. ClickHouse retains
+its own rules. See `schema/025` through `schema/029`, `errors/154` through
+`errors/159` and `migration/240`. These stricter checks do not change signed
+bytes or the contract number (§11).
+
+Other renderer refusals include the following.
 
 - **an index whose method the dialect does not have.** ClickHouse has no B-tree and no BRIN — its
   primary index is `ORDER BY` — so a `btree` or `brin` index (and every index written before map
@@ -1575,9 +1589,10 @@ depends on how the caller's JSON parser preserves keys.
    a copy's table named by another materialisation too, or for two entities of the copy: groups in
    name order, materialisations in document order, entities in name order, the second naming
    refused (§7);
-7. the physical design rules that need the model (§7i): groups in name order, materialisations in
-   document order within a group, entities in name order within a layout - the key permutation
-   before the partition rules for one entity;
+7. with a model, visit groups in name order and materialisations in document order.
+   Within each layout, check table and column owners in entity name order, then
+   apply the physical design rules (§7i) in entity name order, checking the key
+   permutation before the partition rules for each entity.
 8. `routing`, entries **in shape-id order**: every value a declared id, and then, with a model,
    every key a shape of this model, its target in the shape's own group, and a write shape's target
    the source;
@@ -1593,14 +1608,19 @@ the payload is encoded (`errors/112`).
 adapters:
 
 1. every engine the map names has an adapter (`EngineError`);
-2. a temporal column keeps its field's zone (§7a): groups **in name order**, within a group the
-   materialisations in document order (the source, then the derived copies), within one the entities
-   **in name order** and their fields **in name order** (`MapError`);
+2. visit groups in name order and materialisations in document order. For each,
+   check entity references, then the PostgreSQL identifier limit if applicable,
+   then temporal zones (§7a) in entity and field name order (`MapError`).
 3. the fan-out precision rule: groups **in name order**, within a group the `also_write` copies in
    document order, within a copy the entities **in name order** (`MigrationRefused`);
 4. the forward-only check (§7, *Forward only*), after, from contract 4, the write generations
    (§7d) and the marks of the map's tables (§7r): groups in name order, materialisations in
    document order, entities in name order, the marks before the names (`MigrationRefused`).
+
+Generation checks visit groups and the physical table names within each
+materialisation in Unicode code point order. `migration/238` and `migration/239`
+distinguish that order from sorting UTF-16 code units by arranging two
+different refusals.
 
 Two of those three orderings are not new rules and are written down here only so nobody has to
 re-derive them: groups are already sorted by name by §5, and a group's members with them, so the

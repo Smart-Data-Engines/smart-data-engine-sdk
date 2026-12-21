@@ -10,6 +10,8 @@
 #include "admission.hpp"
 #include "bulk.hpp"
 #include "generation.hpp"
+#include "physical_internal.hpp"
+#include "placement_internal.hpp"
 #include "python_compat.hpp"
 #include "session_use.hpp"
 #include "storage_internal.hpp"
@@ -151,12 +153,16 @@ Session::Session(const Model& model_given, const PlacementMap& placement_given,
   }
   // What a row of each entity must and may carry, once per session. The write-generation column is
   // left to `stamp_values`, which refuses it with its own reason: it is reserved, not undeclared.
+  std::set<std::string> long_columns;
   for (const Group& group : groups_) {
     const auto columns = group_columns(model_, group);
     for (const std::string& member : group.members) {
       const Entity& spec = model_.entity(member);
       Admission admission;
-      for (const auto& [name, unused] : columns.at(member)) admission.declared.insert(name);
+      for (const auto& [name, unused] : columns.at(member)) {
+        admission.declared.insert(name);
+        if (detail::postgres_name_too_long(name)) long_columns.insert(group.name);
+      }
       // `columns` is a map, so the checks are in code point order, the order a refusal names.
       for (const auto& [name, kind] : columns.at(member)) {
         if (detail::Check check = detail::check_for(kind)) admission.checks.emplace_back(name, kind, std::move(check));
@@ -192,6 +198,12 @@ Session::Session(const Model& model_given, const PlacementMap& placement_given,
   // which dialect's spelling a layout is written in.
   for (const auto& [name, spot] : placement_.groups()) {  // a std::map: groups in name order
     for (const Materialization* material : spot.all()) {
+      const std::string where = "group " + python_repr(name) + ": " + python_repr(material->id);
+      detail::check_layout_entities(material->layout, model_, where);
+      if (engines_.at(material->engine)->dialect() == "postgres" &&
+          (long_columns.contains(name) || detail::postgres_layout_too_long(material->layout))) {
+        throw MapError(where + ": " + std::string(detail::kPostgresIdentifierError));
+      }
       if (auto refusal = zone_refusal(model_, name, material->id, material->layout,
                                       engines_.at(material->engine)->dialect())) {
         throw MapError(*refusal);

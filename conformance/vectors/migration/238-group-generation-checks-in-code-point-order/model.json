@@ -1,0 +1,30 @@
+{
+  "entities": [
+    {
+      "name": "\ud83d\ude00",
+      "fields": [
+        {
+          "name": "id",
+          "type": "int64"
+        }
+      ],
+      "key": [
+        "id"
+      ]
+    },
+    {
+      "name": "\ue000",
+      "fields": [
+        {
+          "name": "id",
+          "type": "int64"
+        }
+      ],
+      "key": [
+        "id"
+      ]
+    }
+  ],
+  "atomic": [],
+  "relations": []
+}

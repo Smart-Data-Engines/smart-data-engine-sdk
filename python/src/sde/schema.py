@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
@@ -38,8 +38,31 @@ from .physical import (
 )
 from .placement import PhysicalLayout
 
+POSTGRES_IDENTIFIER_ERROR = "PostgreSQL identifier exceeds 63 UTF-8 bytes"
+
+
+def postgres_name_too_long(name: str) -> bool:
+    # Count the raw identifier, before doubling quotes for SQL.
+    return len(name.encode("utf-8")) > 63
+
+
+def postgres_layout_too_long(layout: PhysicalLayout, implicit: Iterable[str]) -> bool:
+    """Check explicit and model-derived names even if the session skips DDL."""
+    return (
+        any(map(postgres_name_too_long, layout.tables.values()))
+        or any(postgres_name_too_long(c) for fields in layout.columns.values() for c in fields)
+        or any(
+            postgres_name_too_long(str(name))
+            for index in layout.indexes
+            for name in (index["name"], *index["columns"])
+        )
+        or any(map(postgres_name_too_long, implicit))
+    )
+
 
 def _quote_ansi(identifier: str) -> str:
+    if postgres_name_too_long(identifier):
+        raise EngineError(POSTGRES_IDENTIFIER_ERROR)
     return '"' + identifier.replace('"', '""') + '"'
 
 
@@ -188,6 +211,8 @@ def _sorted_indexes(layout: PhysicalLayout) -> list[Mapping[str, Any]]:
 def _postgres_statements(
     layout: PhysicalLayout, keys: Mapping[str, Sequence[str]]
 ) -> tuple[str, ...]:
+    if postgres_layout_too_long(layout, ()):
+        raise EngineError(POSTGRES_IDENTIFIER_ERROR)
     if layout.partition_by:
         raise EngineError(
             f"the layout partitions {sorted(layout.partition_by)} and PostgreSQL partitioning is "

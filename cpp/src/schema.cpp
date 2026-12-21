@@ -175,6 +175,9 @@ std::vector<std::string> methods(const auto& vocabulary) {
 }
 
 std::vector<std::string> postgres_statements(const PhysicalLayout& layout, const Keys& keys) {
+  if (detail::postgres_layout_too_long(layout)) {
+    throw EngineError(std::string(detail::kPostgresIdentifierError));
+  }
   if (!layout.partition_by.empty()) {
     std::vector<std::string> partitioned;
     for (const auto& [entity, unused] : layout.partition_by) partitioned.push_back(entity);
@@ -292,7 +295,26 @@ std::vector<std::string> fixed_statements(const PhysicalLayout& layout) {
 
 }  // namespace
 
+bool detail::postgres_layout_too_long(const PhysicalLayout& layout) {
+  for (const auto& [entity, table] : layout.tables) {
+    if (postgres_name_too_long(table)) return true;
+  }
+  for (const auto& [entity, fields] : layout.columns) {
+    for (const auto& [column, type] : fields) {
+      if (postgres_name_too_long(column)) return true;
+    }
+  }
+  for (const Index& index : layout.indexes) {
+    if (postgres_name_too_long(index.name) ||
+        std::ranges::any_of(index.columns, postgres_name_too_long)) return true;
+  }
+  return false;
+}
+
 std::string quote_ansi(std::string_view identifier) {
+  if (detail::postgres_name_too_long(identifier)) {
+    throw EngineError(std::string(detail::kPostgresIdentifierError));
+  }
   std::string out = "\"";
   for (const char c : identifier) {
     if (c == '"') out += '"';

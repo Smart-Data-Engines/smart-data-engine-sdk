@@ -9,6 +9,9 @@
 
 namespace sde::detail {
 
+/// Validate table and column owners when a model becomes available.
+void check_layout_entities(const PhysicalLayout& layout, const Model& model, const std::string& where);
+
 /// Verifies an Ed25519 signature block (`{"alg", "value", "key_id"?}`) against the caller's keys,
 /// and reports the name of the key that verified (nothing for a bare key). Shared by placement maps
 /// and the signed packets that carry them, so there is one rule for a signature.

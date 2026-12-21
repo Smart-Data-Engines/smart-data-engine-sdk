@@ -1,0 +1,11 @@
+[
+  {
+    "materialization": "main",
+    "dialect": "clickhouse",
+    "fixed": false,
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS `\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9ab` (`id` Int64) ENGINE = ReplacingMergeTree ORDER BY (`id`)"
+    ],
+    "why": "The PostgreSQL byte limit does not apply when the selected adapter is ClickHouse."
+  }
+]

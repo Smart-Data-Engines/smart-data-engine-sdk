@@ -1,0 +1,18 @@
+{
+  "contract": 2,
+  "model_version": "f18dc652a1804cfc",
+  "map_version": 1,
+  "groups": {
+    "Item": {
+      "source": {
+        "id": "main",
+        "engine": "warehouse",
+        "layout": {
+          "tables": {
+            "Item": "items"
+          }
+        }
+      }
+    }
+  }
+}
