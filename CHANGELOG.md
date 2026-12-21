@@ -8,8 +8,10 @@ agree. What does is the conformance suite and
 
 ## Unreleased
 
-**Placement validation in Python, TypeScript and C++.** Table and column owners in a
-model-bound layout must be declared entities. PostgreSQL sessions and DDL reject
+**Placement validation in Python, TypeScript and C++** ([upgrade guide](docs/upgrading.md)).
+**Breaking** for maps with undeclared owners or overlong PostgreSQL names.
+Table and column owners in a model-bound layout must be declared entities.
+PostgreSQL sessions and DDL reject
 table, column and index identifiers exceeding 63 UTF-8 bytes. Check generated
 names as well as explicit layouts before upgrading. Compare the full table and
 index inventory with the approved map before renaming anything. Keep writes
