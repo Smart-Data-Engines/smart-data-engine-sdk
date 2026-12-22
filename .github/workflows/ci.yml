@@ -374,7 +374,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config liblz4-dev libcurl4-openssl-dev
-          cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOB_BUILD_TESTS=OFF
+          # Build the pinned 0.2 test server for the portable x86-64 target.
+          # GCC 15 on Ubuntu 26.04 enables AVX2 by default, which selects an
+          # unused helper in this historical pin. Keep its warnings fatal.
+          cmake -S engine -B engine/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOB_BUILD_TESTS=OFF \
+            -DCMAKE_CXX_FLAGS=-march=x86-64
           cmake --build engine/build --target ob_tcp_server orderbook_shared
           engine/build/ob_tcp_server --version
 
