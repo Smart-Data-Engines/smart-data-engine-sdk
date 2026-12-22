@@ -10,7 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic_ns
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from .canonical import canonical_bytes
 from .cutover import CutoverPlan, load_cutover_plan
@@ -107,6 +107,70 @@ def _local_status(
         }
 
 
+Reach = dict[tuple[str, str, str, str], list[tuple[str, str, str, str, str]]]
+"""Each physical table a map's names reach - :attr:`TableIdentity.physical_key` - and the names
+that reach it: group, materialisation id, entity, table, engine binding."""
+
+
+def map_reach(current: PlacementMap, natives: Mapping[str, Any]) -> Reach:
+    """Every table ``current`` names, by the physical table each name reaches through its binding.
+
+    One look-up per binding (:meth:`object_keys_many`), done once for a command and asked of every
+    copy it writes to: per copy and per name, it was a quadratic count of round trips. A name
+    whose engine has no binding here is not looked up; every path that writes to a copy needs the
+    binding of each engine of its group anyway.
+    """
+    named: dict[str, list[tuple[str, str, str, str]]] = {}
+    for group, spot in sorted(current.groups.items()):
+        for material in spot.all():
+            if material.engine not in natives:
+                continue
+            for entity, table in sorted(material.layout.tables.items()):
+                named.setdefault(material.engine, []).append((group, material.id, entity, table))
+    reach: Reach = {}
+    for engine, names in sorted(named.items()):
+        keys = natives[engine].object_keys_many([table for *_, table in names])
+        for group, materialisation, entity, table in names:
+            for key in sorted(keys[table]):
+                reach.setdefault(key, []).append((group, materialisation, entity, table, engine))
+    return reach
+
+
+def refuse_another_name(
+    reach: Reach, group: str, material: str, table: str, identity: TableIdentity
+) -> None:
+    """Refuse a copy's table that another name of the map reaches (format contract §7r).
+
+    ``load_map`` refuses a copy's table named twice in one engine. Two engine names bound to one
+    database reach one table by two names, which only the
+    bindings can tell: ``reach`` (:func:`map_reach`) holds what every name of the map reaches, and
+    a copy that another name reaches is refused. A table that is not there reaches nothing.
+    """
+    for name, other, entity, named, engine in reach.get(identity.physical_key, ()):
+        if (name, other, named) != (group, material, table):
+            raise MigrationRefused(
+                f"the copy's table {table!r} of {group} is also {name}'s table {named!r} for "
+                f"{entity} in {engine}: a copy's table holds that copy alone, and two names of "
+                f"the map reach this one"
+            )
+
+
+_NOT_WRITTEN: Final[dict[str | None, str]] = {
+    "privilege": (
+        "the operator's login may not write the table's mark: in PostgreSQL it must own the "
+        "table, in ClickHouse hold ALTER on it"
+    ),
+    "kind": "the name is not an ordinary table, and a mark is written on a table alone",
+    # The driver's text can carry what a connection is, and is left out as the CLI leaves it out of
+    # every result.
+    None: (
+        "the engine did not answer or did not take the mark (its error is left out): run the "
+        "command again"
+    ),
+}
+"""Why ``mark-sources`` left a source whose mark the engine did not take, by
+:attr:`~sde.engines._operator.MarkNotWritten.cause`."""
+
 class LocalCutover:
     """One local POSIX project directory and dedicated operator/runtime-probe connections.
 
@@ -157,6 +221,36 @@ class LocalCutover:
         if os.getpid() != self._pid:
             raise MigrationRefused("create fresh operator connections after fork")
 
+    def _copy_owned(
+        self,
+        current: PlacementMap,
+        material: str,
+        group: str,
+        table: str,
+        state: Mapping[str, Any],
+        reach: Reach,
+    ) -> TableIdentity:
+        """``table``'s identity once its mark says it is a copy of ``group`` (§7r), and the map
+        names that table for nothing else.
+
+        ``load_map`` refuses a copy's table named twice in one engine; only the bindings know that
+        two engine names reach one database, so ``reach`` (:func:`map_reach`, once a command)
+        holds what every name of the map reaches, and a copy another name reaches is refused.
+        """
+        from .engines._ownership import copy_owned
+
+        spot = current.groups[group]
+        engine = spot.by_id(material).engine
+        identity = copy_owned(
+            self.native[engine],
+            project_id=self.project_id,
+            group=group,
+            table=table,
+            stages=state.get("stages", {}),
+        )
+        refuse_another_name(reach, group, material, table, identity)
+        return identity
+
     def enroll(self, current: Mapping[str, Any]) -> None:
         self._owner()
         document = json_numbers(deepcopy(dict(current)))
@@ -174,6 +268,119 @@ class LocalCutover:
         return load_local_map(
             self.store.root, model=self.model, project_id=self.project_id, public_key=self.keys
         )
+
+    def mark_sources(self) -> dict[str, list[Any]]:
+        """A source's mark on each source of the map in force an earlier cutover left with the
+        staging's mark, and every source still carrying a copy's or a staging's mark, with why.
+
+        A cutover before the source's mark existed left a staged copy it made the source with the
+        staging's mark (``sde.stage1``), and a session of this release refuses a source that carries
+        one (format contract §7r): it cannot tell that source from a staged copy a forged map names
+        as one. This project's records can. The mark names the stage; the stage's receipt says it
+        was completed for the group the map in force gives the table to; and a cutover of that
+        group completed with success. Only then is the source's mark written, after the table's
+        identity is read again. Nothing a cutover requires of a table is asked of it here - no
+        trigger, no dependent view, no pipeline - since a mark moves no row and no authority.
+
+        Only groups with a write generation are read: a session reads the marks of those alone.
+        Returns ``marked``, what it marked; ``left``, each of their sources that still carries a
+        copy's or a staging's mark, which a session of this release refuses, with the reason it
+        was left; and ``unexamined``, the bindings of those groups this operator is not bound to,
+        whose sources it could not read. A table it cannot mark does not stop it: the next one is
+        read. Idempotent; under the project lock, beside no unfinished operation.
+        """
+        from .engines._operator import MarkNotWritten
+        from .engines._staging import NativeStaging
+        from .ownership import copy_marks, source_marker
+
+        self._owner()
+        with self.store.lock():
+            state = self.store.read()
+            if state["execution"] is not None:
+                raise MigrationRefused(
+                    "an unfinished operation of this project holds its tables; resume or abandon "
+                    "it before marking sources"
+                )
+            current = self.active_map()
+            promoted = frozenset(
+                str(receipt.get("group"))
+                for record in state.get("completed", {}).values()
+                for receipt in [record.get("receipt") or {}]
+                if receipt.get("outcome") == "success"
+            )
+            marked: list[dict[str, Any]] = []
+            left: list[dict[str, Any]] = []
+            unexamined: set[str] = set()
+            for group, spot in sorted(current.groups.items()):
+                source = spot.source
+                if spot.write_epoch is None:
+                    # A session reads the marks of a group's tables only where its writes carry a
+                    # generation (format contract §7r), and nothing marked a group without one.
+                    continue
+                native = self.native.get(source.engine)
+                if native is None:
+                    unexamined.add(source.engine)
+                    continue
+                for entity, table in sorted(source.layout.tables.items()):
+                    where = {
+                        "group": group, "entity": entity, "engine": source.engine, "table": table
+                    }
+                    try:
+                        found = NativeStaging(native).marker(table)
+                        if found is None or not copy_marks(found[1]):
+                            continue
+                        assert found[1] is not None
+                        reason = self._unpromoted(found[1], group, table, state, promoted)
+                        if reason is None:
+                            native.write_source_mark(
+                                table, found[0], source_marker(self.project_id, group, table)
+                            )
+                    except MarkNotWritten as exc:
+                        reason = _NOT_WRITTEN.get(exc.cause, _NOT_WRITTEN[None])
+                    except MigrationRefused as exc:
+                        reason = str(exc)
+                    except EngineError:
+                        reason = _NOT_WRITTEN[None]
+                    if reason is None:
+                        marked.append(where)
+                    else:
+                        left.append({**where, "reason": reason})
+            return {"marked": marked, "left": left, "unexamined": sorted(unexamined)}
+
+    def _unpromoted(
+        self,
+        mark: str,
+        group: str,
+        table: str,
+        state: Mapping[str, Any],
+        promoted: frozenset[str],
+    ) -> str | None:
+        """Why this project's records do not show ``table`` promoted by a cutover of ``group``,
+        whose mark ``mark`` is a copy's or a staging's; ``None`` when they do."""
+        from .ownership import STAGE_MARKER, stage_marker
+
+        if STAGE_MARKER.fullmatch(mark) is None:
+            # A copy's mark, or a staging's that names its group: a cutover of this release writes
+            # the source's mark on the copy it promotes, so no cutover left either on a source.
+            return (
+                "it carries a copy's mark or a staging's of this release, which a cutover of this "
+                "release replaces with the source's when it promotes the copy: no record of this "
+                "project has it promoted"
+            )
+        stage = mark.split(".")[3]
+        receipt = (state.get("stages", {}).get(stage) or {}).get("receipt") or {}
+        if mark != stage_marker(self.project_id, stage, table):
+            return "its staging's mark is not one this project wrote on this table"
+        if receipt.get("outcome") != "prepared":
+            return f"no staging {stage} completed in this project's records"
+        if receipt.get("group") != group:
+            return (
+                f"staging {stage} prepared {receipt.get('group')!r}, and the map in force gives "
+                f"the table to {group!r}"
+            )
+        if group not in promoted:
+            return f"no cutover of {group!r} completed with success in this project's records"
+        return None
 
     def status(self) -> dict[str, Any]:
         return _local_status(
@@ -291,9 +498,18 @@ class LocalCutover:
             if watermark is not None and watermark > plan.before.map_version:
                 raise MigrationRefused("a newer map was adopted before this local cutover")
         tables = []
+        reach = map_reach(plan.before, self.native)
         for material in spot.all():
             for entity, table in sorted(material.layout.tables.items()):
-                identity = self.native[material.engine].identity(table)
+                # The cutover repairs, empties and refills the copy: its table is one this project
+                # created and marked for this group (§7r), checked before anything is recorded.
+                identity = (
+                    self.native[material.engine].identity(table)
+                    if material is spot.source
+                    else self._copy_owned(
+                        plan.before, material.id, plan.group, table, state, reach
+                    )
+                )
                 fence = self.engines[material.engine].write_fence(table, project_id=self.project_id)
                 observed = fence.state()
                 if not observed.complete or observed.epoch != plan.source_epoch or observed.holds:
@@ -349,6 +565,24 @@ class LocalCutover:
             ]
             if tables:
                 self._call(native.access, tables, enabled=enabled)
+
+    def _mark_source(self, execution: dict[str, Any], group: str) -> None:
+        """A source's mark on each table of the copy a successful cutover made the source."""
+        from .engines._operator import TableIdentity
+        from .ownership import source_marker
+
+        for name, native in self.native.items():
+            tables = [
+                TableIdentity(**row["identity"])
+                for row in self._tables(execution, "target")
+                if row["engine"] == name
+            ]
+            if tables:
+                marks = {
+                    table.name: source_marker(self.project_id, group, table.name)
+                    for table in tables
+                }
+                self._call(native.mark_source, tables, marks)
 
     def _freeze(self, execution: dict[str, Any], role: str, hold: str) -> None:
         for fence in self._fences(execution, role):
@@ -436,6 +670,11 @@ class LocalCutover:
                 state,
                 "activate_target",
                 lambda: self._advance(execution, "target", plan.activation_epoch),
+            )
+            # The copy is the source from here: its mark says so, so no later map takes it for a
+            # copy again (format contract §7r).
+            self._step(
+                state, "mark_target_source", lambda: self._mark_source(execution, plan.group)
             )
             candidate, active_role = plan.success, "target"
         else:

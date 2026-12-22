@@ -601,7 +601,17 @@ def backfill(
     ``stop_after`` bounds the work to that many chunks per entity, for an operator who wants to copy
     for a while and stop, and for a test that needs to interrupt at a known point. ``None`` runs
     each entity to the end of its table.
+
+    Require a session that already checked the map's table ownership (§7r).
+    An inspection context has no authority to copy application rows.
     """
+    from .session import Session
+
+    if not isinstance(session, Session):
+        raise MigrationRefused(
+            f"sde.backfill writes through a session, which reads the marks of its map's tables "
+            f"when it opens (format contract §7r); a {type(session).__name__} reads none"
+        )
     if chunk_rows < 1:
         raise MigrationRefused(f"a chunk of {chunk_rows} rows is not a chunk")
     progress: list[EntityProgress] = []

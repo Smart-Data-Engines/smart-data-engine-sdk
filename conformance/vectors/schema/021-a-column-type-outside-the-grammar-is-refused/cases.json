@@ -1,0 +1,10 @@
+[
+  {
+    "materialization": "Order@pg",
+    "dialect": "postgres",
+    "fixed": false,
+    "error": "EngineError",
+    "match": "is not a column type this library renders",
+    "why": "A valid type followed by an unknown word must be refused before rendering."
+  }
+]

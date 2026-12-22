@@ -43,6 +43,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("current-map")
     commands.add_parser("resume")
     commands.add_parser("abandon")
+    commands.add_parser(
+        "mark-sources",
+        help="mark promoted sources with completed staging and cutover receipts before upgrading",
+    )
     enroll = commands.add_parser("enroll")
     enroll.add_argument("--map", type=Path, required=True)
     execute = commands.add_parser("execute")
@@ -139,6 +143,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 read(args.plan), model=model, project_id=project, public_key=keys
             )
             print(json.dumps(executor.index(build).as_record()))
+        elif args.command == "mark-sources":
+            outcome = executor.mark_sources()
+            print(json.dumps(outcome))
+            if outcome["left"] or outcome["unexamined"]:
+                return 1
         elif args.command == "abandon":
             print(json.dumps(executor.abandon().as_record()))
         elif args.command == "execute":

@@ -2,13 +2,38 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from ..errors import EngineError, MigrationRefused
 from ..schema import QUOTE
 from ._storage import STORAGE_COLUMNS
+
+NIL_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+class MarkNotWritten(EngineError):
+    """A source's mark the engine did not take, with what kept it from it, in one word or
+    ``None``: ``privilege``, ``kind`` (not a table). ``sde-operator mark-sources``
+    names the cause by it, without the driver's text, which can carry what a connection is."""
+
+    def __init__(self, message: str, cause: str | None) -> None:
+        super().__init__(message)
+        self.cause = cause
+
+
+def mark_cause(error: BaseException | None) -> str | None:
+    """What kept an engine from taking a mark, read off the driver's error: PostgreSQL's SQLSTATE
+    (42501, 42809), ClickHouse's error code (497)."""
+    sqlstate = getattr(error, "sqlstate", None)
+    if sqlstate == "42501":
+        return "privilege"
+    if sqlstate == "42809":
+        return "kind"
+    code = re.search(r"\bCode: (\d+)\b", str(error or ""))
+    return "privilege" if code is not None and code.group(1) == "497" else None
 
 
 @dataclass(frozen=True)
@@ -157,6 +182,108 @@ class NativeOperator:
             )[0][0]:
                 raise MigrationRefused("cutover does not transfer row policies")
         return TableIdentity(self.dialect, server, database, str(oid), str(namespace), str(actual))
+
+    def object_keys(self, table: str) -> frozenset[tuple[str, str, str, str]]:
+        """The table a name reaches, as :attr:`TableIdentity.physical_key`; empty when none."""
+        return self.object_keys_many([table])[table]
+
+    def object_keys_many(
+        self, tables: Sequence[str]
+    ) -> dict[str, frozenset[tuple[str, str, str, str]]]:
+        """The table each name reaches, as :attr:`TableIdentity.physical_key`; empty when none.
+
+        For telling two names of a map apart - through two engine names bound to one database -
+        so with none of a cutover's conditions on a table, and nothing refused when one is not
+        there. One look-up of the endpoint and one of the catalogue for all the names: a check of
+        every copy against every other name of a map was a quadratic count of round trips before.
+        A ClickHouse database that is not Atomic gives every table the nil uuid, so there the
+        table is its name.
+        """
+        names = sorted(set(tables))
+        found: dict[str, set[tuple[str, str, str, str]]] = {name: set() for name in names}
+        if not names:
+            return {}
+        server, database, database_name = self.endpoint()
+        if self.dialect == "postgres":
+            quoted = {self.quote(name): name for name in names}
+            rows = self.rows(
+                "SELECT q.name, c.oid::text FROM unnest(%s::text[]) AS q(name) "
+                "JOIN pg_class c ON c.oid = to_regclass(q.name)",
+                [sorted(quoted)],
+            )
+            for name, oid in rows:
+                found[quoted[str(name)]].add((self.dialect, server, database, str(oid)))
+        else:
+            rows = self.rows(
+                "SELECT name, toString(uuid) FROM system.tables "
+                "WHERE database=currentDatabase() AND has({names:Array(String)}, name)",
+                {"names": names},
+            )
+            for name, uuid in rows:
+                key = str(uuid) if str(uuid) != NIL_UUID else f"{database_name}.{name}"
+                found[str(name)].add((self.dialect, server, database, key))
+        return {name: frozenset(keys) for name, keys in found.items()}
+
+    def mark_source(self, tables: Sequence[TableIdentity], marks: Mapping[str, str]) -> None:
+        """A source's mark on each table a cutover made the source, in place of the copy's.
+
+        A copy's mark says the library created the table as a copy; left on a table that now
+        holds the application's rows, it would let a later map name that table as a copy again,
+        and the operator empty or refill it (format contract §7r). Idempotent: a resumed cutover
+        writes the same mark again.
+        """
+        for table in tables:
+            if self.identity(table.name).physical_key != table.physical_key:
+                raise MigrationRefused("physical target identity changed before its source mark")
+            self._write_source_mark(table.namespace, table.name, marks[table.name])
+
+    def write_source_mark(self, table: str, object_id: str, mark: str) -> None:
+        """A source's mark on ``table``, while it is still the object ``object_id``.
+
+        ``sde-operator mark-sources`` writes it on a source an earlier cutover left with the
+        staging's mark. Nothing a cutover requires of its tables is asked here - no trigger, no
+        dependent view, no row policy - since a mark moves no row and no authority: a source the
+        application has given a trigger since is marked as it stands.
+        """
+        if self.dialect == "postgres":
+            rows = self.rows(
+                "SELECT c.oid::text,n.nspname FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass(%s)",
+                [self.quote(table)],
+            )
+        else:
+            rows = self.rows(
+                "SELECT toString(uuid),database FROM system.tables "
+                "WHERE database=currentDatabase() AND name={table:String}",
+                {"table": table},
+            )
+        if len(rows) != 1 or str(rows[0][0]) != object_id:
+            raise MigrationRefused(
+                f"the table {table!r} changed while its mark was read: run the command again"
+            )
+        if self.dialect == "clickhouse" and object_id == NIL_UUID:
+            # Only an Atomic database gives its tables a uuid: in another, a name is all there is
+            # to read again, and a table renamed into it between the two reads would be marked.
+            raise MigrationRefused(
+                f"the table {table!r} is in a ClickHouse database that is not Atomic, where a "
+                f"table has no identity to read again before its mark is written; its source's "
+                f"mark is {mark}, for an administrator to write"
+            )
+        self._write_source_mark(str(rows[0][1]), table, mark)
+
+    def _write_source_mark(self, namespace: str, table: str, mark: str) -> None:
+        from ..ownership import SOURCE_MARKER
+
+        if SOURCE_MARKER.fullmatch(mark) is None:
+            raise MigrationRefused(f"{mark!r} is not a source's mark")
+        name = self.quote(namespace) + "." + self.quote(table)
+        try:
+            if self.dialect == "postgres":
+                self.command(f"COMMENT ON TABLE {name} IS '{mark}'")
+            else:
+                self.command(f"ALTER TABLE {name} MODIFY COMMENT '{mark}'")
+        except EngineError as exc:
+            raise MarkNotWritten(str(exc), mark_cause(exc.__cause__)) from exc
 
     def qualify(
         self,

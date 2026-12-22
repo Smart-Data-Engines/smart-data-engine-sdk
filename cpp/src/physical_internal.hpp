@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,7 @@ using Columns = std::map<std::string, std::map<std::string, std::string>>;
                                                const Tables& tables, const Columns& columns,
                                                int contract);
 
+[[nodiscard]] std::optional<std::string> physical_name_refusal(const std::string& name);
 /// The two rules that need the model: a key order is a permutation of the key, and a partition is
 /// on a key column of a time type.
 void check_against_model(const std::string& where, const std::string& entity,

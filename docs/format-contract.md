@@ -973,6 +973,27 @@ Written down here for the reason §6a is: until this section existed the stateme
 whatever the vectors happened to contain, and a third implementation reconstructed them from ten
 cases. That worked, and it also found that the escaping rule was not pinned by any of them.
 
+### What a layout may name and spell
+
+A physical table, column or index name must exclude `%`, `{` and `}`.
+The same restriction applies to entity, field and relation names, which
+become physical identifiers. Check names in the model and in explicit
+layouts, including the columns of an index. See `errors/144` through `errors/150`.
+
+The PostgreSQL and ClickHouse renderers check every column type before it
+becomes part of a statement. A spelling starts with a word, contains at
+most 128 characters and is made of the words below, ASCII digits, spaces,
+quoted zones, balanced parentheses at most four deep and commas inside
+parentheses. A zone contains only ASCII letters, digits, underscores,
+slashes and plus or minus signs inside single quotes. PostgreSQL words
+are compared in lowercase, ClickHouse words as written. These checks
+precede server-side type checking. See `schema/021` through `schema/023`.
+
+| Vocabulary | Words |
+|---|---|
+| PostgreSQL | `bigint bool boolean bytea char character date decimal double float4 float8 int int2 int4 int8 integer interval json jsonb numeric precision real smallint text time timestamp timestamptz timetz uuid varchar varying with without zone` |
+| ClickHouse | `Array Bool Date Date32 DateTime DateTime64 Decimal Decimal128 Decimal256 Decimal32 Decimal64 FixedString Float32 Float64 IPv4 IPv6 Int128 Int16 Int256 Int32 Int64 Int8 LowCardinality Nullable String UInt128 UInt16 UInt256 UInt32 UInt64 UInt8 UUID` |
+
 **The layout is the authority on type spelling and this renderer never translates one.** A
 layout's `columns` already carry dialect types — the planner put them there — so rendering supplies
 syntax and nothing else. `schema/002` is the case that says so out loud: it renders a ClickHouse
@@ -1290,6 +1311,43 @@ The client-side operation and metadata-only result protocol are specified in
 content plus stable counts, and rechecks table identity and its holds. It neither activates a map
 nor permits releasing those holds. `migration/071`–`078` pin the result and the combined barrier/
 data-read trace. The ordinary live verification record retains its existing meaning.
+
+## 7r. Copy and source ownership on the 0.2 maintenance line
+
+For contract 4 and later the loader rejects a copy table named twice on the
+same binding, including a name held by a source. The check visits groups in
+name order, materializations in document order and entities in name order.
+The project identifier configured by an application or provisioner requires
+at least contract 4 and must agree with the map. Project-free deployments
+retain their earlier contract support.
+
+A generation-bearing group uses the following table comments in PostgreSQL
+and ClickHouse. Let P and S be the project and stage identifiers, each 32
+lowercase hex digits. G and T are the first 16 lowercase hex digits of the
+SHA-256 digest of the UTF-8 bytes of the group and physical table names.
+
+| Purpose | Marker |
+|---|---|
+| Provisioned copy | `sde.copy1.P.G.T` |
+| Promoted source | `sde.source1.P.G.T` |
+| Staged copy | `sde.stage2.P.S.G.T` |
+| Legacy staged copy | `sde.stage1.P.S.T` |
+
+Provisioning checks sources before creating tables and checks the resulting
+bindings again afterwards. PostgreSQL creates and marks each new copy in one
+transaction. ClickHouse includes the mark in the table definition. An existing
+copy must carry a matching mark. A staging mark also requires a matching
+stage in the table name. The operator requires a successful preparation
+receipt for the group. A cutover records the source mark on promotion.
+
+Sessions check each participating adapter's table identities and marks
+before application writes. A source may be an unmarked user table. A source
+with a copy or staging mark is refused. Reusing an underlying object through
+different bindings is refused when the adapter reports the shared identity.
+An adapter holding a copy must implement the metadata and ownership checks.
+
+See [the upgrade guide](upgrading.md) for previously promoted sources and
+unmarked copies.
 
 ## 8. Routing
 
