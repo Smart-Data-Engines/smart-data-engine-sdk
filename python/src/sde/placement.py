@@ -27,7 +27,7 @@ import base64
 import hashlib
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, NoReturn, TypeVar
@@ -974,8 +974,9 @@ def _parse_map(
         for name in sorted(groups):
             _refuse_shadowing(groups[name])
         _refuse_a_table_named_twice(groups, contract=contract)
+        declared = {entity.name for entity in model.entities}
         for name in sorted(groups):
-            _check_physical(groups[name], model)
+            _check_physical(groups[name], model, declared)
         _check_routing_targets(routing, groups, model)
     elif any(m.layout is _AUTO for p in groups.values() for m in p.all()):
         raise MapError(
@@ -1025,7 +1026,18 @@ def _parse_map(
     return result
 
 
-def _check_physical(placement: GroupPlacement, model: LogicalModel) -> None:
+def check_layout_entities(
+    layout: PhysicalLayout, where: str, declared: Collection[str]
+) -> None:
+    """Check all owners against the whole model, including columns without a table."""
+    for name in sorted(set(layout.tables) | set(layout.columns)):
+        if name not in declared:
+            raise MapError(f"{where}: layout names unknown entity {name!r}")
+
+
+def _check_physical(
+    placement: GroupPlacement, model: LogicalModel, declared: set[str]
+) -> None:
     """The physical design rules that need the model: key permutations and partitions on the key.
 
     Materialisations in document order within the group, entities in name order within a layout -
@@ -1035,14 +1047,8 @@ def _check_physical(placement: GroupPlacement, model: LogicalModel) -> None:
     for material in placement.all():
         layout = material.layout
         where = f"group {placement.group!r}: {material.id!r}"
-        entities = sorted(set(layout.key_order) | set(layout.partition_by))
-        declared_entities = {spec.name for spec in model.entities}
-        for entity in entities:
-            if entity not in declared_entities:
-                raise MapError(
-                    f"{where}: the physical design names {entity!r}, which this model does not "
-                    f"declare, so there is no key to order or partition by."
-                )
+        check_layout_entities(layout, where, declared)
+        for entity in sorted(set(layout.key_order) | set(layout.partition_by)):
             spec = model.entity(entity)
             check_against_model(
                 where,

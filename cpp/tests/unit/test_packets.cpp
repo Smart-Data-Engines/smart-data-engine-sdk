@@ -424,16 +424,21 @@ TEST_F(StagingPacket, EachRuleOfTheGroupsShapeHasItsOwnRefusal) {
 }
 
 TEST_F(StagingPacket, ALayoutCoversExactlyTheGroupsEntities) {
-  // Columns for an entity the group does not have, in both maps alike, so that the source is still
-  // the one in force and only the coverage is wrong.
-  sde::Json packet = base.packet;
-  for (const char* name : {"current", "prepared"}) {
-    sde::Json ghost = sde::Json::object();
-    ghost.set("x", "text");
-    at(packet, {name, "groups", "Event", "source", "layout", "columns"}).set("Ghost", ghost);
-  }
-  EXPECT_EQ(refusal([&] { (void)load(resigned(packet)); }),
-            "staging layouts must cover exactly the group's entities");
+  // Keep the source identical in both maps. A declared owner from another group reaches the
+  // staging coverage check. An undeclared owner is refused earlier by the map loader.
+  const auto with_extra_owner = [&](const std::string& owner) {
+    sde::Json packet = base.packet;
+    for (const char* name : {"current", "prepared"}) {
+      sde::Json extra = sde::Json::object();
+      extra.set("x", "text");
+      at(packet, {name, "groups", "Event", "source", "layout", "columns"}).set(owner, extra);
+    }
+    return refusal([&] { (void)load(resigned(packet)); });
+  };
+  EXPECT_EQ(with_extra_owner("Order"), "staging layouts must cover exactly the group's entities");
+  EXPECT_EQ(with_extra_owner("Ghost"),
+            "staging authorization refused: group 'Event': 'Event@pg': layout names unknown entity "
+            "'Ghost'");
 }
 
 TEST_F(StagingPacket, AFreshNameIsNotOneTheCurrentMapUses) {

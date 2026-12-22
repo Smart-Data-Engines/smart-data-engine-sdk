@@ -45,11 +45,11 @@ import type { LogicalModel } from './model.js'
 import { countEngine, isQueryMapping, MAX_PAGE_ROWS, numericSummary, planRead, QueryRefused, queryEngine, queryValue, summaryEngine, summaryScale } from './query.js'
 import type { NumericSummary, ReadOptions, ReadPlan, ScanPage } from './query.js'
 import type { Materialization, PhysicalLayout, PlacementMap } from './placement.js'
-import { placementOf } from './placement.js'
+import { checkLayoutEntities, placementOf } from './placement.js'
 import { resolve } from './routing.js'
 import { DEFAULT_MAX_EXAMINED, matches, MAX_EXAMINED, MAX_SEARCH_LIMIT, queryTokens, searchEngine, SearchRefused, textIndex } from './search.js'
 import type { SearchOptions, SearchPage } from './search.js'
-import { schemaIsFixed } from './schema.js'
+import { POSTGRES_IDENTIFIER_ERROR, postgresLayoutTooLong, schemaIsFixed } from './schema.js'
 import type { OperationShape, ShapeKind } from './shapes.js'
 import { enumerateShapes, shapeId } from './shapes.js'
 import type { Recorder, StorageMeasurement, StorageSize, StorageUnavailable } from './telemetry.js'
@@ -315,14 +315,22 @@ export class Session {
             `a connection is not something a library should do.`,
         )
       }
+      const declared = new Set(model.entities.map((entity) => entity.name))
       // A temporal column keeps its field's zone (format contract 7a): groups in name order,
       // materialisations in document order. Here, as the fan-out rule below, because only an engine
       // says which dialect's spelling a layout is written in.
       for (const group of [...colocationGroups(model)].sort((a, b) => compareCodePoints(a.name, b.name))) {
         if (placement.groups[group.name] === undefined) continue
         const body = placementOf(placement, group.name)
+        let implicit: ReturnType<typeof groupColumns> | undefined
         for (const material of [body.source, ...body.derived]) {
-          const zone = zoneRefusal(model, group.name, material.id, material.layout, (engines[material.engine] as Engine).dialect)
+          const where = `group '${group.name}': '${material.id}'`
+          checkLayoutEntities(material.layout, where, declared)
+          const dialect = (engines[material.engine] as Engine).dialect
+          if (dialect === 'postgres' && postgresLayoutTooLong(material.layout, implicit ??= groupColumns(model, group))) {
+            throw new MapError(`${where}: ${POSTGRES_IDENTIFIER_ERROR}`)
+          }
+          const zone = zoneRefusal(model, group.name, material.id, material.layout, dialect)
           if (zone !== null) throw new MapError(zone)
         }
       }

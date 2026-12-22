@@ -8,6 +8,18 @@ agree. What does is the conformance suite and
 
 ## Unreleased
 
+**Placement validation in Python, TypeScript and C++** ([upgrade guide](docs/upgrading.md)).
+**Breaking** for maps with undeclared owners or overlong PostgreSQL names.
+Table and column owners in a model-bound layout must be declared entities.
+PostgreSQL sessions and DDL reject
+table, column and index identifiers exceeding 63 UTF-8 bytes. Check generated
+names as well as explicit layouts before upgrading. Compare the full table and
+index inventory with the approved map before renaming anything. Keep writes
+paused if ownership is unclear. Other dialects retain their own naming policies.
+
+**TypeScript generation checks.** Sessions now check groups and tables in Unicode
+code point order, matching Python and C++ when several generations are invalid.
+
 **Fixed: the C++ ClickHouse adapter did not hear a progress header when it arrived, on libcurl
 8.18.0 and later** (C++;
 [`docs/qualification/libcurl-held-headers/`](docs/qualification/libcurl-held-headers/README.md)).

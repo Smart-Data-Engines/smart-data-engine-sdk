@@ -1,0 +1,32 @@
+{
+  "contract": 4,
+  "model_version": "fe8473623a7c98b7",
+  "map_version": 2,
+  "groups": {
+    "Reading": {
+      "source": {
+        "id": "Reading@pg",
+        "engine": "warehouse",
+        "layout": {
+          "tables": {
+            "Reading": "\ud83d\ude00",
+            "Sample": "\ue000"
+          },
+          "columns": {
+            "Reading": {
+              "id": "bigint",
+              "celsius": "integer"
+            },
+            "Sample": {
+              "station": "text",
+              "seq": "bigint",
+              "note": "text"
+            }
+          }
+        }
+      },
+      "write_epoch": 2
+    }
+  },
+  "project_id": "11111111111111111111111111111111"
+}

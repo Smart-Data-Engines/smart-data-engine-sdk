@@ -1,0 +1,24 @@
+{
+  "engine_generations": {
+    "warehouse": {
+      "\ue000": {
+        "project_id": "11111111111111111111111111111111",
+        "epoch": 1
+      },
+      "\ud83d\ude00": {
+        "project_id": "22222222222222222222222222222222",
+        "epoch": 2
+      }
+    }
+  },
+  "actions": [],
+  "tables": {
+    "warehouse": {
+      "\ud83d\ude00": [],
+      "\ue000": []
+    }
+  },
+  "project_id": "11111111111111111111111111111111",
+  "error": "MigrationRefused",
+  "match": "write generation for \ue000 is not active"
+}

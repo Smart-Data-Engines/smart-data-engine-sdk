@@ -1,0 +1,10 @@
+[
+  {
+    "materialization": "main",
+    "dialect": "postgres",
+    "fixed": false,
+    "error": "EngineError",
+    "match": "PostgreSQL identifier exceeds 63 UTF-8 bytes",
+    "why": "Length is measured in UTF-8 bytes before quoting. This column occupies 64 bytes."
+  }
+]

@@ -854,16 +854,27 @@ function refuseATableNamedTwice(groups: Record<string, GroupPlacement>, contract
   }
 }
 
+/** @internal Older layouts can include members of other groups in the same model. */
+export function checkLayoutEntities(
+  layout: PhysicalLayout, where: string, declared: ReadonlySet<string>,
+): void {
+  const names = new Set([...Object.keys(layout.tables), ...Object.keys(layout.columns)])
+  for (const entity of [...names].sort(compareCodePoints)) {
+    if (!declared.has(entity)) throw new MapError(`${where}: layout names unknown entity '${entity}'`)
+  }
+}
+
 /**
  * The physical design rules that need the model: key permutations and partitions on the key.
  *
  * Materialisations in document order within the group, entities in name order within a layout -
  * the ordering the reference gives it, so one document refuses the same way in both languages.
  */
-function checkPhysical(placement: GroupPlacement, model: LogicalModel): void {
+function checkPhysical(placement: GroupPlacement, model: LogicalModel, declared: ReadonlySet<string>): void {
   for (const material of [placement.source, ...placement.derived]) {
     const layout = material.layout
     const where = `group '${placement.group}': '${material.id}'`
+    checkLayoutEntities(layout, where, declared)
     const keyOrder = layout.keyOrder ?? {}
     const entities = [...new Set([...Object.keys(keyOrder), ...Object.keys(layout.partitionBy)])].sort(
       compareCodePoints,
@@ -1169,8 +1180,9 @@ function parseMap(raw: unknown, options: LoadOptions): PlacementMap {
   refuseATableNamedTwice(groups, contract)
 
   if (model) {
+    const declared = new Set(model.entities.map((entity) => entity.name))
     for (const name of Object.keys(groups).sort(compareCodePoints)) {
-      checkPhysical(groups[name]!, model)
+      checkPhysical(groups[name]!, model, declared)
     }
   }
 

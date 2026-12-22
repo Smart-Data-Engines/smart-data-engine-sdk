@@ -11,6 +11,11 @@
 
 namespace sde::detail {
 
+inline constexpr std::string_view kPostgresIdentifierError =
+    "PostgreSQL identifier exceeds 63 UTF-8 bytes";
+inline bool postgres_name_too_long(std::string_view name) { return name.size() > 63; }
+[[nodiscard]] bool postgres_layout_too_long(const PhysicalLayout& layout);
+
 using Tables = std::map<std::string, std::string>;
 using Columns = std::map<std::string, std::map<std::string, std::string>>;
 
