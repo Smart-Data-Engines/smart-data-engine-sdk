@@ -192,9 +192,7 @@ export class ClickHouseEngine {
 
   async close(): Promise<void> {
     return this.usage.operation(async () => {
-      // Nothing to close: every request is its own HTTP exchange on an agent this adapter does not
-      // keep alive. Present so that the shape matches the other adapter - a caller writing
-      // `close()` in a `finally` should not have to know which engine they have.
+      // The application owns the HTTP agent. Its pooled sockets can outlive this adapter.
       this.open = false
 
     })
@@ -290,10 +288,16 @@ export class ClickHouseEngine {
           Math.ceil(this.target.connect_timeout * 1000))
         const connected = (): void => { clearTimeout(connecting) }
         req.on('socket', (socket) => {
+          const established = this.target.secure ? 'secureConnect' : 'connect'
           if ((!this.target.secure && !socket.connecting) ||
             (this.target.secure && (socket as TLSSocket).authorized === true)) connected()
-          else socket.once(this.target.secure ? 'secureConnect' : 'connect', connected)
+          else socket.once(established, connected)
           socket.once('error', connected)
+          // Remove only this request's handlers when the agent reuses a connection.
+          req.once('close', () => {
+            socket.removeListener('error', connected)
+            socket.removeListener(established, connected)
+          })
         })
         req.once('close', connected)
         req.on('error', (error) => { connected(); reject(error) })

@@ -14,6 +14,10 @@ renderers restrict column type spellings, and project-bound sessions require
 a map of contract 4 or later. Provisioning, sessions and cutovers check
 destination ownership. The operator can reconcile older promoted sources.
 
+**TypeScript and ClickHouse.** Completed HTTP requests now release their
+own socket listeners. Repeated ownership checks on a pooled connection
+keep the same listener count.
+
 **Breaking for affected deployments.** Read the [upgrade guide](docs/upgrading.md)
 before rolling out the candidate, particularly on existing copies and
 project-bound maps. The 0.2.0 packages remain unchanged.
