@@ -22,6 +22,7 @@
 
 import { compareCodePoints } from './canonical.js'
 import { EngineError } from './errors.js'
+import { copyMarker } from './ownership.js'
 import {
   CLICKHOUSE_METHODS,
   POSTGRES_METHODS,
@@ -399,6 +400,46 @@ export function schemaStatements(
     )
   }
   return build(layout, options)
+}
+
+/** Render fresh marked tables in entity order. Create PostgreSQL indexes separately. */
+export function copyStatements(
+  layout: PhysicalLayout,
+  options: SchemaOptions & { readonly projectId: string; readonly group: string },
+): readonly string[] {
+  if (FIXED_SCHEMA.has(options.dialect)) {
+    throw new EngineError(
+      `a copy in ${options.dialect} has no table to create: the engine's schema is fixed (§7a)`,
+    )
+  }
+  const out: string[] = []
+  for (const entity of Object.keys(layout.tables).sort(compareCodePoints)) {
+    const table = layout.tables[entity]!
+    const mark = copyMarker(options.projectId, options.group, table)
+    const order = layout.keyOrder ?? {}
+    const single: PhysicalLayout = {
+      ...layout,
+      tables: { [entity]: table },
+      columns: Object.hasOwn(layout.columns, entity) ? { [entity]: layout.columns[entity]! } : {},
+      partitionBy: Object.hasOwn(layout.partitionBy, entity)
+        ? { [entity]: layout.partitionBy[entity]! }
+        : {},
+      keyOrder: Object.hasOwn(order, entity) ? { [entity]: order[entity]! } : {},
+      indexes: layout.indexes.filter(
+        (index) => options.dialect === 'clickhouse' && String(index['entity']) === entity,
+      ),
+    }
+    const statement = schemaStatements(single, options).find(
+      (s) => s.startsWith('CREATE TABLE '),
+    )!
+    if (options.dialect === 'postgres') {
+      out.push(statement.replace('CREATE TABLE IF NOT EXISTS ', 'CREATE TABLE '))
+      out.push(`COMMENT ON TABLE ${quoteAnsi(table)} IS '${mark}'`)
+    } else {
+      out.push(`${statement.replace('CREATE TABLE IF NOT EXISTS ', 'CREATE TABLE ')} COMMENT '${mark}'`)
+    }
+  }
+  return out
 }
 
 /**

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 from .errors import EngineError
@@ -453,6 +453,57 @@ class CompatibilityViews:
     def complete(self) -> bool:
         """Whether every table of the group got one. False is ordinary - see the class docstring."""
         return not self.not_possible
+
+
+def copy_statements(
+    layout: PhysicalLayout,
+    *,
+    keys: Mapping[str, Sequence[str]],
+    dialect: str,
+    project_id: str,
+    group: str,
+) -> tuple[str, ...]:
+    """Create each marked copy without IF NOT EXISTS.
+
+    PostgreSQL creates and marks each table in one transaction. ClickHouse
+    includes the mark in the table definition. PostgreSQL indexes follow
+    table creation once ownership has been checked.
+    """
+    from .ownership import copy_marker
+
+    if dialect in FIXED_SCHEMA:
+        raise EngineError(
+            f"a copy in {dialect} has no table to create: the engine's schema is fixed (§7a)"
+        )
+    out: list[str] = []
+    for entity, table in sorted(layout.tables.items()):
+        mark = copy_marker(project_id, group, table)
+        single = replace(
+            layout,
+            tables={entity: table},
+            columns={entity: layout.columns[entity]} if entity in layout.columns else {},
+            partition_by={entity: layout.partition_by[entity]}
+            if entity in layout.partition_by
+            else {},
+            key_order={entity: layout.key_order[entity]} if entity in layout.key_order else {},
+            indexes=tuple(
+                index
+                for index in layout.indexes
+                if dialect == "clickhouse" and str(index["entity"]) == entity
+            ),
+        )
+        (statement,) = (
+            s
+            for s in schema_statements(single, keys=keys, dialect=dialect)
+            if s.startswith("CREATE TABLE ")
+        )
+        if dialect == "postgres":
+            out.append(statement.replace("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1))
+            out.append(f"COMMENT ON TABLE {_quote_ansi(table)} IS '{mark}'")
+        else:
+            create = statement.replace("CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1)
+            out.append(f"{create} COMMENT '{mark}'")
+    return tuple(out)
 
 
 def compatibility_views(

@@ -70,7 +70,6 @@ std::optional<std::string> physical_name_refusal(const std::string& name) {
   return "a physical name cannot contain %, { or }, and " + python_repr(name) + " does";
 }
 
-
 std::map<std::string, std::vector<std::string>> parse_key_order(const Json& raw,
                                                                  const std::string& where,
                                                                  const Tables& tables) {

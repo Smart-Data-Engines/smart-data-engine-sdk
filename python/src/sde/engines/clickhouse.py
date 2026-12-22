@@ -57,12 +57,13 @@ import re
 import ssl
 import stat
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from importlib.metadata import version
 from typing import Any, cast
 
 from .._usage import UsageGate, guarded
 from ..bulk import batch_columns
-from ..errors import EngineError
+from ..errors import EngineError, MigrationRefused
 from ..explain import (
     Cost,
     QueryPlan,
@@ -71,6 +72,7 @@ from ..explain import (
 )
 from ..logging import log
 from ..migration import key_columns, same_width
+from ..ownership import copy_refusal, owned_copy_marker
 from ..physical import (
     PhysicalFinding,
     declared_tables,
@@ -79,7 +81,7 @@ from ..physical import (
 )
 from ..placement import BACKFILL_TABLE, WATERMARK_TABLE, PhysicalLayout
 from ..query import ReadColumn, ReadPlan, read_row, read_sql, summary_sql
-from ..schema import QUOTE, schema_statements
+from ..schema import QUOTE, copy_statements, schema_statements
 from ..write_fence import WriteFence
 from ._clickhouse_connection import (
     CONNECT_TIMEOUT_SECONDS as CONNECT_TIMEOUT_SECONDS,
@@ -91,6 +93,7 @@ from ._clickhouse_connection import (
     ConnectionParameters,
     parse_dsn,
 )
+from ._operator import NIL_UUID
 from ._storage import STORAGE_COLUMNS
 from ._write_fences import ClickHouseFences
 
@@ -390,6 +393,92 @@ class ClickHouseEngine:
         log("sde.schema.applied", engine=self.dialect, statements=len(statements))
         self._verify_schema(layout)
         return self._physical_findings(layout, keys)
+
+    @guarded
+    def ensure_copy(
+        self,
+        layout: PhysicalLayout,
+        *,
+        keys: Mapping[str, Sequence[str]],
+        project_id: str,
+        group: str,
+    ) -> tuple[PhysicalFinding, ...]:
+        """A copy's tables: created here and marked, or found with the mark they were made with.
+
+        Each table's mark is :func:`sde.ownership.copy_marker` of the project, the group and the
+        table; a staging's mark on the copy it named is the copy's too. A table that is not
+        there is created by one ``CREATE TABLE`` without ``IF NOT EXISTS``, whose ``COMMENT`` is
+        the mark, so no moment holds the table without it. A table that is there is this copy's
+        only if it carries its mark; one without it is refused before anything is written to it
+        (format contract §7r). Then what :meth:`ensure_schema` does.
+        """
+        for entity, table in sorted(layout.tables.items()):
+            found = self._mark(table)
+            if found is None:
+                one = replace(layout, tables={entity: table})
+                (create,) = copy_statements(
+                    one, keys=keys, dialect=self.dialect, project_id=project_id, group=group
+                )
+                try:
+                    self._cx.command(create)
+                except Exception as exc:
+                    if "already exists" not in str(exc).lower():
+                        raise EngineError(
+                            f"creating the copy's table {table!r} failed: {exc}"
+                        ) from exc
+                found = self._mark(table)
+            if found is None or not owned_copy_marker(project_id, group, table, found[1]):
+                raise MigrationRefused(copy_refusal(table, None if found is None else found[1]))
+        return self.ensure_schema(layout, keys=keys)
+
+    @guarded
+    def table_facts(
+        self, tables: Sequence[str]
+    ) -> dict[str, tuple[frozenset[tuple[str, ...]], str | None]]:
+        """Each name's table as this connection's statements reach it: its identity and its mark.
+
+        For the check of a map's tables (format contract §7r): a copy's table carries its own
+        mark, a source carries no copy's, and no two names of the map reach one table - two engine
+        names bound to one database included, which only the identities can tell. One look-up of
+        the catalogue for all the names; a name that reaches no table has no keys and no mark.
+        """
+        names = sorted(set(tables))
+        found: dict[str, tuple[frozenset[tuple[str, ...]], str | None]] = {
+            name: (frozenset(), None) for name in names
+        }
+        if not names:
+            return found
+        server, database, database_name = (
+            str(value)
+            for value in self._cx.query(
+                "SELECT toString(serverUUID()), toString(uuid), name FROM system.databases "
+                "WHERE name = currentDatabase()"
+            ).result_rows[0]
+        )
+        rows = self._cx.query(
+            "SELECT name, toString(uuid), comment FROM system.tables "
+            "WHERE database = currentDatabase() AND has({names:Array(String)}, name)",
+            parameters={"names": names},
+        ).result_rows
+        for name, uuid, comment in rows:
+            # A database that is not Atomic gives every table the nil uuid: there the name is it.
+            key = str(uuid) if str(uuid) != NIL_UUID else f"{database_name}.{name}"
+            found[str(name)] = (
+                frozenset({("clickhouse", server, database, key)}),
+                str(comment) or None,
+            )
+        return found
+
+    def _mark(self, table: str) -> tuple[str, str] | None:
+        """A table's uuid and its comment (empty when it has none), or ``None`` without a table."""
+        rows = self._cx.query(
+            "SELECT toString(uuid), comment FROM system.tables "
+            "WHERE database = currentDatabase() AND name = {table:String}",
+            parameters={"table": table},
+        ).result_rows
+        if not rows:
+            return None
+        return str(rows[0][0]), str(rows[0][1])
 
     @guarded
     def validate_schema(

@@ -158,7 +158,7 @@ def test_a_column_the_map_says_exists_and_the_database_does_not(pg: PostgresEngi
 
 
 @postgres
-def test_planning_accepts_one_statement_and_leaves_the_connection_usable(pg: PostgresEngine) -> None:
+def test_planning_requires_one_statement_and_keeps_the_connection(pg: PostgresEngine) -> None:
     with pytest.raises(QueryPlanRefused):
         sde.explain(pg, "SELECT 1; SELECT 2")
     plan = sde.explain(pg, "SELECT ';' AS punctuation")

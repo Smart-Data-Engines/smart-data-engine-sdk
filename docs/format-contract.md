@@ -1312,6 +1312,43 @@ content plus stable counts, and rechecks table identity and its holds. It neithe
 nor permits releasing those holds. `migration/071`–`078` pin the result and the combined barrier/
 data-read trace. The ordinary live verification record retains its existing meaning.
 
+## 7r. Copy and source ownership on the 0.2 maintenance line
+
+For contract 4 and later the loader rejects a copy table named twice on the
+same binding, including a name held by a source. The check visits groups in
+name order, materializations in document order and entities in name order.
+The project identifier configured by an application or provisioner requires
+at least contract 4 and must agree with the map. Project-free deployments
+retain their earlier contract support.
+
+A generation-bearing group uses the following table comments in PostgreSQL
+and ClickHouse. Let P and S be the project and stage identifiers, each 32
+lowercase hex digits. G and T are the first 16 lowercase hex digits of the
+SHA-256 digest of the UTF-8 bytes of the group and physical table names.
+
+| Purpose | Marker |
+|---|---|
+| Provisioned copy | `sde.copy1.P.G.T` |
+| Promoted source | `sde.source1.P.G.T` |
+| Staged copy | `sde.stage2.P.S.G.T` |
+| Legacy staged copy | `sde.stage1.P.S.T` |
+
+Provisioning checks sources before creating tables and checks the resulting
+bindings again afterwards. PostgreSQL creates and marks each new copy in one
+transaction. ClickHouse includes the mark in the table definition. An existing
+copy must carry a matching mark. A staging mark also requires a matching
+stage in the table name. The operator requires a successful preparation
+receipt for the group. A cutover records the source mark on promotion.
+
+Sessions check each participating adapter's table identities and marks
+before application writes. A source may be an unmarked user table. A source
+with a copy or staging mark is refused. Reusing an underlying object through
+different bindings is refused when the adapter reports the shared identity.
+An adapter holding a copy must implement the metadata and ownership checks.
+
+See [the upgrade guide](upgrading.md) for previously promoted sources and
+unmarked copies.
+
 ## 8. Routing
 
 **The routing table is validated when the map is loaded.** It used to be validated at the first read

@@ -50,7 +50,11 @@ import { parseDsn, verifiedTls, type ConnectionParameters } from './_clickhouse-
 import { compareCodePoints } from '../canonical.js'
 import { batchColumns } from '../bulk.js'
 import { readRow, readSql, summarySql, type ReadColumn, type ReadPlan } from '../query.js'
-import { EngineError } from '../errors.js'
+import { EngineError, MigrationRefused } from '../errors.js'
+import { copyRefusal, ownedCopyMarker } from '../ownership.js'
+import type { TableFacts } from '../table-marks.js'
+
+const NIL_UUID = '00000000-0000-0000-0000-000000000000'
 import { exactBytes } from '../telemetry.js'
 import { Timestamp } from '../timestamp.js'
 import { WriteFence } from '../write-fence.js'
@@ -60,7 +64,7 @@ import type { PhysicalFinding } from '../physical.js'
 import { declaredTables, parseIdentifierList, parsePartitionKey } from '../physical.js'
 import type { PhysicalLayout } from '../placement.js'
 import { BACKFILL_TABLE, WATERMARK_TABLE } from '../placement.js'
-import { QUOTE, schemaStatements } from '../schema.js'
+import { copyStatements, QUOTE, schemaStatements } from '../schema.js'
 import type { Row } from '../session.js'
 
 const quote = QUOTE['clickhouse'] as (identifier: string) => string
@@ -327,6 +331,87 @@ export class ClickHouseEngine {
   }
 
   // --- schema ------------------------------------------------------------------------------
+
+  /**
+   * A copy's tables: created here and marked, or found with the mark they were made with (format
+   * contract §7r). A table that is not there is created by one `CREATE TABLE … COMMENT '<mark>'`
+   * from `copyStatements`, so no moment holds it without its mark. A table that is there is this
+   * copy's only if it carries its mark (or a staging's on the copy it named); one without it is
+   * refused before anything is written to it. Then what `ensureSchema` does.
+   */
+  async ensureCopy(
+    layout: PhysicalLayout,
+    options: {
+      readonly keys: Readonly<Record<string, readonly string[]>>
+      readonly projectId: string
+      readonly group: string
+    },
+  ): Promise<PhysicalFinding[]> {
+    for (const entity of Object.keys(layout.tables).sort(compareCodePoints)) {
+      const table = layout.tables[entity]!
+      let found = await this.usage.operation(() => this.mark(table))
+      if (found === null) {
+        const [create] = copyStatements(
+          { ...layout, tables: { [entity]: table } },
+          { keys: options.keys, dialect: this.dialect, projectId: options.projectId, group: options.group },
+        )
+        try {
+          await this.usage.operation(() => this.command(create!))
+        } catch (error) {
+          if (!/already exists/i.test(message(error))) {
+            throw new EngineError(`creating the copy's table '${table}' failed: ${message(error)}`)
+          }
+        }
+        found = await this.usage.operation(() => this.mark(table))
+      }
+      if (found === null || !ownedCopyMarker(options.projectId, options.group, table, found.comment)) {
+        throw new MigrationRefused(copyRefusal(table, found === null ? null : found.comment))
+      }
+    }
+    return this.ensureSchema(layout, { keys: options.keys })
+  }
+
+  /**
+   * Each name's table as this connection's statements reach it: its identity and its mark, for the
+   * check of a map's tables (format contract §7r). One look-up of the catalogue for all the names; a
+   * name that reaches no table has no keys and no mark.
+   */
+  async tableFacts(tables: readonly string[]): Promise<Record<string, TableFacts>> {
+    return this.usage.operation(async () => {
+      const names = [...new Set(tables)].sort()
+      const found: Record<string, TableFacts> = {}
+      for (const name of names) found[name] = { keys: [], mark: null }
+      if (names.length === 0) return found
+      const [database] = await this.query(
+        'SELECT toString(serverUUID()) AS server, toString(uuid) AS uuid, name FROM system.databases ' +
+          'WHERE name = currentDatabase()',
+      )
+      const rows = await this.query(
+        'SELECT name, toString(uuid) AS uuid, comment FROM system.tables WHERE database = currentDatabase() ' +
+          `AND has([${names.map(literal).join(', ')}], name)`,
+      )
+      for (const row of rows) {
+        const uuid = String(row['uuid'])
+        // A database that is not Atomic gives every table the nil uuid: there the name is it.
+        const key = uuid !== NIL_UUID ? uuid : `${String(database!['name'])}.${String(row['name'])}`
+        found[String(row['name'])] = {
+          keys: [JSON.stringify(['clickhouse', String(database!['server']), String(database!['uuid']), key])],
+          mark: String(row['comment']) === '' ? null : String(row['comment']),
+        }
+      }
+      return found
+    })
+  }
+
+  /** A table's uuid and its comment (empty when it has none), or `null` without a table. */
+  private async mark(table: string): Promise<{ object: string; comment: string } | null> {
+    const rows = await this.query(
+      'SELECT toString(uuid) AS object, comment FROM system.tables ' +
+        `WHERE database = currentDatabase() AND name = ${literal(table)}`,
+    )
+    const row = rows[0]
+    return row === undefined ? null : { object: String(row['object']), comment: String(row['comment']) }
+  }
 
   async ensureSchema(
     layout: PhysicalLayout,
