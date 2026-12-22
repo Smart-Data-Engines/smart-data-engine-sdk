@@ -158,6 +158,15 @@ def test_a_column_the_map_says_exists_and_the_database_does_not(pg: PostgresEngi
 
 
 @postgres
+def test_planning_accepts_one_statement_and_leaves_the_connection_usable(pg: PostgresEngine) -> None:
+    with pytest.raises(QueryPlanRefused):
+        sde.explain(pg, "SELECT 1; SELECT 2")
+    plan = sde.explain(pg, "SELECT ';' AS punctuation")
+    assert plan.dialect == "postgres" and plan.plan
+    assert _rows(pg) == 200
+
+
+@postgres
 def test_the_plan_carries_the_engines_own_numbers_with_their_units(pg: PostgresEngine) -> None:
     plan = sde.explain(pg, f'SELECT * FROM "{TABLE}" WHERE station = \'s3\'')
     assert plan.dialect == "postgres"

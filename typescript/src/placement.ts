@@ -25,6 +25,7 @@ import {
   parseIndexes,
   parseKeyOrder,
   parsePartitionBy,
+  physicalNameRefusal,
 } from './physical.js'
 import { enumerateShapes, shapeId } from './shapes.js'
 
@@ -210,6 +211,48 @@ function asRecord(value: unknown, where: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+/** A value as a refusal shows it. */
+function describe(value: unknown): string {
+  return value === undefined ? 'undefined' : JSON.stringify(value)
+}
+
+/**
+ * Entity -> column -> the engine's type name, or nothing.
+ *
+ * Cast without a look before: a list, a string or a number arrived as "the columns" and failed, if
+ * at all, in a renderer. Refused now, in name order, as the reference refuses it.
+ */
+function readColumns(raw: unknown, where: string): Record<string, Record<string, string>> {
+  if (raw === undefined || raw === null) return {}
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new MapError(
+      `${where}: columns maps an entity to an object of column name -> type, not ${describe(raw)}`,
+    )
+  }
+  const out: Record<string, Record<string, string>> = Object.create(null)
+  for (const entity of Object.keys(raw).sort(compareCodePoints)) {
+    const types = (raw as Record<string, unknown>)[entity]
+    if (types === null || typeof types !== 'object' || Array.isArray(types)) {
+      throw new MapError(
+        `${where}: columns['${entity}'] must be an object of column name -> type, not ` +
+          describe(types),
+      )
+    }
+    for (const column of Object.keys(types).sort(compareCodePoints)) {
+      const kind = (types as Record<string, unknown>)[column]
+      const refusal = physicalNameRefusal(column)
+      if (refusal !== null) throw new MapError(`${where}: columns['${entity}']: ${refusal}`)
+      if (typeof kind !== 'string' || kind.length === 0) {
+        throw new MapError(
+          `${where}: columns['${entity}']['${column}'] must be a type name, not ${describe(kind)}`,
+        )
+      }
+    }
+    out[entity] = { ...(types as Record<string, string>) }
+  }
+  return out
+}
+
 function readLayout(raw: unknown, where: string, contract: number): MaybeLayout {
   const body = asRecord(raw, `${where}: layout`)
   if (body['auto'] === true) {
@@ -228,6 +271,16 @@ function readLayout(raw: unknown, where: string, contract: number): MaybeLayout 
         'to have one derived from the model',
     )
   }
+  // Names, in name order (format contract §8a). Compared as they came, a number was a table name
+  // in the reference (`str(table)`) and not here - found by the C++ library.
+  for (const entity of Object.keys(tables).sort(compareCodePoints)) {
+    const table = (tables as Record<string, unknown>)[entity]
+    if (typeof table !== 'string' || table.length === 0) {
+      throw new MapError(`${where}: tables['${entity}'] must be a table name, not ${describe(table)}`)
+    }
+    const refusal = physicalNameRefusal(table)
+    if (refusal !== null) throw new MapError(`${where}: tables['${entity}']: ${refusal}`)
+  }
   for (const [name, holds] of RESERVED_TABLES) {
     const reserved = Object.entries(tables as Record<string, string>)
       .filter(([, table]) => table === name)
@@ -242,7 +295,7 @@ function readLayout(raw: unknown, where: string, contract: number): MaybeLayout 
       )
     }
   }
-  const columns = (body['columns'] ?? {}) as PhysicalLayout['columns']
+  const columns = readColumns(body['columns'], where)
   let keyOrder: Record<string, readonly string[]> = {}
   let partitionBy: Record<string, PartitionSpec> = {}
   if (contract < PHYSICAL_DESIGN_SINCE) {

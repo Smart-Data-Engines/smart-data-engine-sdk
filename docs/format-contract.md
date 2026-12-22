@@ -973,6 +973,27 @@ Written down here for the reason §6a is: until this section existed the stateme
 whatever the vectors happened to contain, and a third implementation reconstructed them from ten
 cases. That worked, and it also found that the escaping rule was not pinned by any of them.
 
+### What a layout may name and spell
+
+A physical table, column or index name must exclude `%`, `{` and `}`.
+The same restriction applies to entity, field and relation names, which
+become physical identifiers. Check names in the model and in explicit
+layouts, including the columns of an index. See `errors/144` through `errors/150`.
+
+The PostgreSQL and ClickHouse renderers check every column type before it
+becomes part of a statement. A spelling starts with a word, contains at
+most 128 characters and is made of the words below, ASCII digits, spaces,
+quoted zones, balanced parentheses at most four deep and commas inside
+parentheses. A zone contains only ASCII letters, digits, underscores,
+slashes and plus or minus signs inside single quotes. PostgreSQL words
+are compared in lowercase, ClickHouse words as written. These checks
+precede server-side type checking. See `schema/021` through `schema/023`.
+
+| Vocabulary | Words |
+|---|---|
+| PostgreSQL | `bigint bool boolean bytea char character date decimal double float4 float8 int int2 int4 int8 integer interval json jsonb numeric precision real smallint text time timestamp timestamptz timetz uuid varchar varying with without zone` |
+| ClickHouse | `Array Bool Date Date32 DateTime DateTime64 Decimal Decimal128 Decimal256 Decimal32 Decimal64 FixedString Float32 Float64 IPv4 IPv6 Int128 Int16 Int256 Int32 Int64 Int8 LowCardinality Nullable String UInt128 UInt16 UInt256 UInt32 UInt64 UInt8 UUID` |
+
 **The layout is the authority on type spelling and this renderer never translates one.** A
 layout's `columns` already carry dialect types — the planner put them there — so rendering supplies
 syntax and nothing else. `schema/002` is the case that says so out loud: it renders a ClickHouse

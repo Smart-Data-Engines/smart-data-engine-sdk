@@ -540,9 +540,11 @@ class PostgresEngine:
                     f"refused in a read-only one."
                 )
             try:
-                cursor.execute(f"EXPLAIN (FORMAT JSON) {sql}")
+                # Both plans must use the extended protocol, including parameterless SQL.
+                # psycopg requests that protocol for binary results.
+                cursor.execute(f"EXPLAIN (FORMAT JSON) {sql}", binary=True)
                 raw = cursor.fetchone()
-                cursor.execute(f"EXPLAIN {sql}")
+                cursor.execute(f"EXPLAIN {sql}", binary=True)
                 text = tuple(str(row[0]) for row in cursor.fetchall())
             except Exception as exc:
                 # The refusal *is* the validation. Re-raised with the engine's own wording,
@@ -584,10 +586,11 @@ class PostgresEngine:
             ),
             findings=postgres_findings(node),
             read_only_enforced=(
-                "SET TRANSACTION READ ONLY, and the transaction is rolled back. PostgreSQL "
-                "refuses a write in such a transaction whatever the statement looks like - "
-                "measured: a data-modifying CTE fails with 'cannot execute SELECT in a read-only "
-                "transaction'."
+                "SET TRANSACTION READ ONLY, one statement sent by the extended protocol - a query "
+                "of several is refused before any of them runs - and the transaction is rolled "
+                "back. PostgreSQL refuses a write in such a transaction whatever the statement "
+                "looks like - measured: a data-modifying CTE fails with 'cannot execute SELECT in "
+                "a read-only transaction'."
             ),
         )
 

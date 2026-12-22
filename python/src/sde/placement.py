@@ -43,6 +43,7 @@ from .physical import (
     parse_indexes,
     parse_key_order,
     parse_partition_by,
+    physical_name_refusal,
 )
 
 __all__ = [
@@ -310,6 +311,16 @@ def _layout(raw: Mapping[str, Any], where: str, *, contract: int) -> PhysicalLay
             f"{where}: layout needs a non-empty 'tables' mapping entity -> table name, "
             'or {"auto": true} to have one derived from the model'
         )
+    # Names, in name order (format contract §8a). `str(table)` used to read a number as a table
+    # name here and TypeScript compared it as it was, so `5` was a table in one library and not in
+    # the other - found by the C++ library, which has to give a value a type to read it at all.
+    for entity in sorted(tables):
+        table = tables[entity]
+        if not isinstance(table, str) or not table:
+            raise MapError(f"{where}: tables[{entity!r}] must be a table name, not {table!r}")
+        refusal = physical_name_refusal(table)
+        if refusal:
+            raise MapError(f"{where}: tables[{entity!r}]: {refusal}")
     for name, holds in RESERVED_TABLES.items():
         reserved = sorted(entity for entity, table in tables.items() if str(table) == name)
         if reserved:
@@ -319,7 +330,7 @@ def _layout(raw: Mapping[str, Any], where: str, *, contract: int) -> PhysicalLay
                 f"would be read as bookkeeping and written to as bookkeeping. Rename the table; "
                 f"the name is yours to choose everywhere else."
             )
-    columns = {k: dict(v) for k, v in (raw.get("columns") or {}).items()}
+    columns = _columns(raw.get("columns"), where)
     if contract < PHYSICAL_DESIGN_SINCE:
         # Before contract 5 `partition_by` had no meaning, and the refusal is the whole point: the
         # key was parsed, emitted by the control plane when non-empty, and **no renderer ever
@@ -352,6 +363,40 @@ def _layout(raw: Mapping[str, Any], where: str, *, contract: int) -> PhysicalLay
         partition_by=partition_by,
         key_order=key_order,
     )
+
+
+def _columns(raw: Any, where: str) -> dict[str, dict[str, str]]:
+    """Entity -> column -> the engine's type name, or nothing.
+
+    `raw.get("columns") or {}` read `false` and `[]` as no columns, `dict(v)` turned a list of pairs
+    into columns and crashed on a string, and TypeScript took whatever arrived. Refused now, in name
+    order, with the contract's error.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise MapError(
+            f"{where}: columns maps an entity to an object of column name -> type, not {raw!r}"
+        )
+    out: dict[str, dict[str, str]] = {}
+    for entity in sorted(raw):
+        types = raw[entity]
+        if not isinstance(types, dict):
+            raise MapError(
+                f"{where}: columns[{entity!r}] must be an object of column name -> type, not "
+                f"{types!r}"
+            )
+        for column in sorted(types):
+            kind = types[column]
+            refusal = physical_name_refusal(column)
+            if refusal:
+                raise MapError(f"{where}: columns[{entity!r}]: {refusal}")
+            if not isinstance(kind, str) or not kind:
+                raise MapError(
+                    f"{where}: columns[{entity!r}][{column!r}] must be a type name, not {kind!r}"
+                )
+        out[entity] = dict(types)
+    return out
 
 
 def _also_write(
