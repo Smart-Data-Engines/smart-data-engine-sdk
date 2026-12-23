@@ -42,7 +42,12 @@ class Event:
     id: UUID
     name: str
     at: datetime
+
+model = sde.build_model(User, Order, Event)
+print(model.version)
 ```
+
+This prints `2058b939ede6b13c`. The TypeScript example produces the same model version.
 
 `User` and `Order` are related, so they are placed together and get a row store. `Event` is joined to
 nothing, so it is free to go somewhere built for it. That split — the transactional core in one

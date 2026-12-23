@@ -1,34 +1,39 @@
-"""Smart Data Engine - client library.
+"""Smart Data Engine client library.
 
-You declare entities and relations. We decide which database engine each colocation group lives in,
-what its physical layout is there, and when it should move - and your code never names a table or an
-engine, which is exactly what lets us change both without touching it.
+Declare entities, relationships and the data placement constraints that your
+application needs. This example builds the same model as the TypeScript guide.
 
-    from datetime import datetime from decimal import Decimal from typing import Annotated from uuid
-    import UUID import sde
+    >>> from datetime import datetime
+    >>> from decimal import Decimal
+    >>> from typing import Annotated
+    >>> from uuid import UUID
+    >>> import sde
+    >>> @sde.entity
+    ... class User:
+    ...     id: UUID
+    ...     email: str
+    ...     class Meta:
+    ...         pii = ["email"]
+    >>> @sde.entity
+    ... class Order:
+    ...     id: UUID
+    ...     user: sde.Ref[User]
+    ...     total: Annotated[Decimal, sde.precision(12, 2)]
+    ...     created_at: datetime
+    ...     class Meta:
+    ...         residency = "EU"
+    >>> @sde.entity
+    ... class Event:
+    ...     id: UUID
+    ...     name: str
+    ...     at: datetime
+    >>> model = sde.build_model(User, Order, Event)
+    >>> print(model.version)
+    2058b939ede6b13c
 
-    @sde.entity
-    class User:
-        id: UUID email: str
-
-        class Meta:
-            pii = ["email"]
-
-    @sde.entity
-    class Order:
-        id: UUID user: sde.Ref[User] total: Annotated[Decimal, sde.precision(12, 2)] created_at:
-        datetime
-
-        class Meta:
-            atomic_with = ["Payment"] residency = "EU"
-
-Everything about storage is our decision. The four things you declare - atomicity, residency,
-personal data and a cost ceiling - are the ones that cannot be read from traffic no matter how long
-we watch it.
-
-This library is Apache-2.0 and it works without an account: hand it a placement map you wrote
-yourself and it will route, create schema and run, with no key and no network. That is a supported
-mode, not a loophole.
+The model and placement map can be loaded locally without a service account.
+The configured adapter determines where reads and writes go. A native adapter
+uses the database connection, while an HTTPS adapter sends records to its API.
 """
 
 from __future__ import annotations

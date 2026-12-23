@@ -31,8 +31,17 @@ class Order:
     class Meta:
         residency = "EU"
 
-model = sde.build_model()
+@sde.entity
+class Event:
+    id: UUID
+    name: str
+    at: datetime
+
+model = sde.build_model(User, Order, Event)
+print(model.version)
 ```
+
+This prints `2058b939ede6b13c`. The TypeScript example produces the same model version.
 
 ## What you declare, and what you do not
 
