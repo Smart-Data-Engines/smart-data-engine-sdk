@@ -1,4 +1,5 @@
 /** Wire vocabulary shared by placement maps and native write barriers. */
+import { compareCodePoints } from './canonical.js'
 import { MigrationRefused } from './errors.js'
 export const DRAIN_TABLE = '__sde_fence_drains'
 export const EPOCH_COLUMN = '__sde_write_epoch'
@@ -62,7 +63,7 @@ export function checkMapProject(placement: PlacementMap, projectId: string | und
  */
 export function fencedGroups(placement: PlacementMap): Record<string, GroupPlacement> {
   const out: Record<string, GroupPlacement> = {}
-  for (const name of Object.keys(placement.groups).sort()) {
+  for (const name of Object.keys(placement.groups).sort(compareCodePoints)) {
     const spot = placement.groups[name]!
     if (spot.writeEpoch !== undefined) out[name] = spot
   }
@@ -111,7 +112,7 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
   if (model.version !== placement.modelVersion) {
     throw new MigrationRefused('the generation-bearing map names another session model')
   }
-  for (const name of Object.keys(placement.groups).sort()) {
+  for (const name of Object.keys(placement.groups).sort(compareCodePoints)) {
     const spot = placement.groups[name]!
     if (spot.writeEpoch === undefined) {
       // Contract 6: a group with no write generation, on an engine that cannot fence. The map
@@ -133,7 +134,7 @@ export async function validateGenerations(model: LogicalModel, placement: Placem
       }
       const keys = keysOf(model, material.layout)
       findings.push(...((await engine.validateSchema(material.layout, { keys })) ?? []))
-      for (const table of Object.values(material.layout.tables).sort()) {
+      for (const table of Object.values(material.layout.tables).sort(compareCodePoints)) {
         const state = await engine.writeFence(table, { projectId: project }).state()
         if (!state.complete || state.epoch !== spot.writeEpoch) {
           throw new MigrationRefused(`the write generation for ${name} is not active in ${material.engine}; ` +

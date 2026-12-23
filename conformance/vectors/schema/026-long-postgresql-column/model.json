@@ -1,0 +1,18 @@
+{
+  "entities": [
+    {
+      "name": "Item",
+      "fields": [
+        {
+          "name": "id",
+          "type": "int64"
+        }
+      ],
+      "key": [
+        "id"
+      ]
+    }
+  ],
+  "relations": [],
+  "atomic": []
+}

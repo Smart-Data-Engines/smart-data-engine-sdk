@@ -1,0 +1,44 @@
+{
+  "contract": 2,
+  "model_version": "4141c155d66f2563",
+  "map_version": 1,
+  "groups": {
+    "Item": {
+      "source": {
+        "id": "main",
+        "engine": "original",
+        "layout": {
+          "tables": {
+            "Item": "items"
+          },
+          "columns": {
+            "Item": {
+              "id": "bigint"
+            }
+          }
+        }
+      },
+      "derived": [
+        {
+          "id": "replica",
+          "engine": "warehouse",
+          "layout": {
+            "tables": {
+              "Item": "alternate"
+            },
+            "indexes": [
+              {
+                "name": "idx",
+                "columns": [
+                  "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9ab"
+                ],
+                "entity": "Item"
+              }
+            ]
+          },
+          "lag_budget_ms": 100
+        }
+      ]
+    }
+  }
+}

@@ -10,6 +10,36 @@ What a release of which number may change is in
 [`compatibility.md`](compatibility.md#what-a-release-may-change). The page starts at 0.2.0: what
 changed before it is in the changelog alone.
 
+## From 0.3.0 to the next release
+
+### Check placement maps before rollout
+
+This change affects Python, TypeScript and C++ applications that use a layout
+with undeclared entities or PostgreSQL identifiers over 63 UTF-8 bytes.
+A session can now refuse a map that previously opened even if the application
+never created its own schema. Installing the library leaves existing tables
+and data unchanged.
+
+1. Load each active map with the model used by the application. Check the
+   owners in both `tables` and `columns` on sources and copies. If a name is
+   absent from the model, have the issuer regenerate the map with the correct
+   model. Keep the signature and forward-only checks in place.
+2. Check the table, column and index names for every PostgreSQL binding.
+   Count UTF-8 bytes before SQL quoting. Include names generated from the
+   model and columns named by indexes. A name of exactly 63 bytes is valid.
+   The [format contract](format-contract.md) describes the checks.
+3. Compare the intended destinations with the database catalogue. PostgreSQL
+   may have shortened older names. If names overlap, pause affected writes
+   and verify which data belongs to each destination before planning a repair.
+   Use distinct, short names in a reviewed schema migration and issue a matching
+   map. Avoid shortening names blindly or editing a signed document in place.
+4. Rehearse schema rendering and session startup with the intended adapters
+   in staging. Verify sources and copies before resuming the rollout. A change
+   to TypeScript's Unicode comparison can also change which invalid generation
+   is reported first when several checks fail.
+
+See the changelog entry *Placement validation in Python, TypeScript and C++*.
+
 ## From 0.2.0 to 0.3.0
 
 `smart-data-engine-sdk` 0.3.0 and `@smart-data-engines/sde` 0.3.0, after 0.2.0 of both: a minor,

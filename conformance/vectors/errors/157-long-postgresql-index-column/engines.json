@@ -1,0 +1,8 @@
+{
+  "warehouse": {
+    "dialect": "postgres"
+  },
+  "original": {
+    "dialect": "postgres"
+  }
+}

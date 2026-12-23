@@ -1,0 +1,25 @@
+{
+  "contract": 4,
+  "model_version": "4141c155d66f2563",
+  "map_version": 1,
+  "groups": {
+    "Item": {
+      "source": {
+        "id": "main",
+        "engine": "warehouse",
+        "layout": {
+          "tables": {
+            "Item": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9a"
+          },
+          "columns": {
+            "Item": {
+              "id": "bigint"
+            }
+          }
+        }
+      },
+      "write_epoch": 1
+    }
+  },
+  "project_id": "11111111111111111111111111111111"
+}

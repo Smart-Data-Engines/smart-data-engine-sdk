@@ -45,7 +45,27 @@ export type Dialect = (typeof DIALECTS)[number]
  */
 export const FIXED_SCHEMA: ReadonlySet<string> = new Set(['orderbook'])
 
+/** @internal PostgreSQL counts bytes before escaping double quotes. */
+export const POSTGRES_IDENTIFIER_ERROR = 'PostgreSQL identifier exceeds 63 UTF-8 bytes'
+const utf8 = new TextEncoder()
+function tooLong(name: string): boolean {
+  // At most three UTF-8 bytes per UTF-16 code unit. Skip allocation for short names.
+  return name.length > 21 && utf8.encode(name).length > 63
+}
+
+/** @internal Check even sessions that never provision tables. */
+export function postgresLayoutTooLong(
+  layout: PhysicalLayout, implicit: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): boolean {
+  return Object.values(layout.tables).some(tooLong) ||
+    Object.values(layout.columns).some((fields) => Object.keys(fields).some(tooLong)) ||
+    layout.indexes.some((idx) => tooLong(String(idx['name'])) ||
+      (idx['columns'] as readonly string[]).some(tooLong)) ||
+    Object.values(implicit).some((fields) => Object.keys(fields).some(tooLong))
+}
+
 function quoteAnsi(identifier: string): string {
+  if (tooLong(identifier)) throw new EngineError(POSTGRES_IDENTIFIER_ERROR)
   return '"' + identifier.replaceAll('"', '""') + '"'
 }
 
@@ -214,6 +234,7 @@ function sortedIndexes(layout: PhysicalLayout): Readonly<Record<string, unknown>
 }
 
 function postgresStatements(layout: PhysicalLayout, options: SchemaOptions): string[] {
+  if (postgresLayoutTooLong(layout, {})) throw new EngineError(POSTGRES_IDENTIFIER_ERROR)
   const partitioned = sorted(Object.keys(layout.partitionBy))
   if (partitioned.length > 0) {
     throw new EngineError(

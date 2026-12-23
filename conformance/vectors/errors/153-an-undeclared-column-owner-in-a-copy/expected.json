@@ -1,0 +1,6 @@
+{
+  "error": "MapError",
+  "stage": "map",
+  "match": "layout names unknown entity 'Unknown'",
+  "why": "Column owners are also entity references, even in a derived layout and without a matching table."
+}

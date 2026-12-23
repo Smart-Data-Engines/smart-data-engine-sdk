@@ -16,6 +16,21 @@
 #include "sde/layout.hpp"
 #include "sde/unicode.hpp"
 
+namespace sde::detail {
+
+void check_layout_entities(const PhysicalLayout& layout, const Model& model, const std::string& where) {
+  std::set<std::string> names;
+  for (const auto& [entity, unused] : layout.tables) names.insert(entity);
+  for (const auto& [entity, unused] : layout.columns) names.insert(entity);
+  for (const auto& entity : names) {
+    if (model.find_entity(entity) == nullptr) {
+      throw MapError(where + ": layout names unknown entity " + python_repr(entity));
+    }
+  }
+}
+
+}  // namespace sde::detail
+
 namespace sde {
 
 namespace {
@@ -656,6 +671,7 @@ void check_physical(const GroupPlacement& placement, const Model& model) {
     const PhysicalLayout& layout = material->layout;
     const std::string where =
         "group " + python_repr(placement.group) + ": " + python_repr(material->id);
+    detail::check_layout_entities(layout, model, where);
     std::set<std::string> entities;
     for (const auto& [entity, unused] : layout.key_order) entities.insert(entity);
     for (const auto& [entity, unused] : layout.partition_by) entities.insert(entity);
