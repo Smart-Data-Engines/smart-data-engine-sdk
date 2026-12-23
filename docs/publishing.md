@@ -1,12 +1,8 @@
 # Publishing these libraries
 
-Two libraries exist and seven more are planned, across registries that do **not** work the same way.
-Three things can be reserved for free, permanently, without publishing a line of code. Four can only
-be claimed by publishing — which for a library that does not exist yet means publishing a lie. One
-has no registry at all and is already ours.
-
-Sorting the nine by *that* rather than by language is the whole structure of this page, because it is
-what decides which ones are worth a visit today and which are worth nothing until there is code.
+Python and TypeScript ship through PyPI and npm. The [C++ library](../cpp/) builds from
+source. Seven more languages are planned. The table records the names already claimed and
+section 4 explains when the remaining registries allow a project to reserve a name.
 
 | Name | Registry | State | How it gets claimed |
 |---|---|---|---|
@@ -571,7 +567,10 @@ smart-data-engine-sdk==0.1.0` answers "Requirement already satisfied" and fetche
 on 27 September with a wheel of `f4d57c4` plus one comment: the comment stayed installed. The next
 release bumps from there to whatever number it takes. A release of one language moves only that
 language on: after `python-v0.1.1`, Python went to `0.1.2.dev0` and TypeScript, not released,
-stayed on `0.1.1-dev.0`. `0.2.0` released both, so both moved: `0.2.1.dev0` and `0.2.1-dev.0`.
+stayed on `0.1.1-dev.0`. The current development versions are `0.4.0.dev0` for Python
+and `0.4.0-dev.0` for TypeScript. The new [placement checks](upgrading.md) can reject a map that
+0.3.0 accepted. This moves the development builds to the next minor line. The published packages
+remain at 0.3.0.
 
 **Which number.** In 0.x the minor is the compatibility line, because both registries' default
 ranges stop there:
@@ -804,6 +803,15 @@ one needs the one before it.
      10.9.9 on the same Node reported the attestation verified, and so did npm 11.20.0 on Node 26.
      So the check runs npm 10 or later, which still supports Node 18, and expects both lines.
 
+10. **Release 0.3.0**, `python-v0.3.0` and `typescript-v0.3.0`, used the same
+    [commit](https://github.com/Smart-Data-Engines/smart-data-engine-sdk/commit/5995201ab4ef1c7f31e3155f900c6f517fb8aefa)
+    on 18 December 2026. The [PyPI run](https://github.com/Smart-Data-Engines/smart-data-engine-sdk/actions/runs/50276072571)
+    and [npm run](https://github.com/Smart-Data-Engines/smart-data-engine-sdk/actions/runs/50276073031)
+    published on their first attempts. All three files downloaded from the registries matched the
+    build artifacts byte for byte. Each passed verification of its signed CycloneDX bill (§5.6).
+    Both default installations selected 0.3.0. Read the [upgrade guide](upgrading.md) before
+    updating an application from 0.2.0.
+
 ### 5.6 The bill of materials of each artefact
 
 Each release attests a CycloneDX bill of materials beside every file it publishes, so that a client
@@ -855,5 +863,5 @@ gh attestation verify smart-data-engines-sde-0.3.0.tgz \
     --repo Smart-Data-Engines/smart-data-engine-sdk --predicate-type https://cyclonedx.org/bom
 ```
 
-The first release with bills is the first one after this section; `0.2.0` and earlier carry
+The first release with signed bills is `0.3.0`. Versions `0.2.0` and earlier carry
 provenance and no bill.

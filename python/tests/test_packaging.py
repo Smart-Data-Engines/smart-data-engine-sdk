@@ -62,6 +62,49 @@ LICENCE_FILES = ("LICENSE", "NOTICE")
 PACKAGES = ("python", "typescript")
 
 
+def test_weather_install_commands_follow_the_published_tags() -> None:
+    """The release history changes after publishing. A development manifest can be ahead."""
+    history = (ROOT / "docs/publishing.md").read_text(encoding="utf-8").split("### 5.5 ")[1]
+    history = history.split("### 5.6 ")[0]
+    starter = (ROOT / "docs/weather-starter.md").read_text(encoding="utf-8")
+    implementations = " ".join((ROOT / "docs/implementations.md").read_text().split())
+    for language, package, command in (
+        ("python", "smart-data-engine-sdk", "smart-data-engine-sdk[signed,postgres,clickhouse]=="),
+        ("typescript", "@smart-data-engines/sde", "npm install @smart-data-engines/sde@"),
+    ):
+        tags = re.findall(rf"`{language}-v(\d+\.\d+\.\d+)`", history)
+        assert tags, language
+        latest = max(tags, key=lambda version: tuple(map(int, version.split("."))))
+        assert re.findall(re.escape(command) + r"([^\s']+)", starter) == [latest]
+        installer = "pip" if language == "python" else "npm"
+        assert f"`{installer} install {package}` installs `{latest}`" in implementations
+        for page in ("README.md", "examples/weather/README.md", "docs/weather-starter.md"):
+            text = (ROOT / page).read_text(encoding="utf-8")
+            assert re.search(re.escape(f"`{package}` {latest}") + r"(?=,|\s|\])", text), page
+
+
+def test_weather_build_instructions_match_the_local_packages() -> None:
+    """Registry pins stay on the last release while local builds move independently."""
+    starter = (ROOT / "docs/weather-starter.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs/publishing.md").read_text(encoding="utf-8")
+    npm = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    lock = json.loads((PACKAGE_JSON.parent / "package-lock.json").read_text(encoding="utf-8"))
+    for entry in (lock, lock["packages"][""]):
+        assert (entry["name"], entry["version"]) == (npm["name"], npm["version"])
+
+    # Release preparation can advance one manifest before the registry instructions change.
+    if ".dev" in sde.__version__:
+        wheel = f"smart_data_engine_sdk-{sde.__version__}-py3-none-any.whl"
+        assert re.findall(r"\./(smart_data_engine_sdk-[^/\s]+?\.whl)\[", starter) == [wheel]
+        for doc in (starter, guide):
+            assert f"`{sde.__version__}`" in doc
+    if "-dev." in npm["version"]:
+        archive = f"smart-data-engines-sde-{npm['version']}.tgz"
+        assert re.findall(r"npm install \./(\S+)", starter) == [archive]
+        for doc in (starter, guide):
+            assert f"`{npm['version']}`" in doc
+
+
 def test_the_pep_561_marker_is_next_to_the_package() -> None:
     marker = PACKAGE / "py.typed"
     assert marker.exists(), (

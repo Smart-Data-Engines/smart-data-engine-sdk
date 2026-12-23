@@ -42,7 +42,12 @@ class Event:
     id: UUID
     name: str
     at: datetime
+
+model = sde.build_model(User, Order, Event)
+print(model.version)
 ```
+
+This prints `2058b939ede6b13c`. The TypeScript example produces the same model version.
 
 `User` and `Order` are related, so they are placed together and get a row store. `Event` is joined to
 nothing, so it is free to go somewhere built for it. That split — the transactional core in one
@@ -55,16 +60,15 @@ start, and never revisit, because moving a live table is a project rather than a
 colocation groups, operation shapes, placement maps with signature verification, routing, hashed
 identifiers, telemetry aggregated into a window document, schema rendered as a value, participation
 in a migration that runs while the application serves traffic, query plans read back from a live
-server, and **three engine adapters** — PostgreSQL, ClickHouse and the
+server, and **four engine adapters** across the libraries — PostgreSQL, ClickHouse, Elasticsearch and the
 [orderbook engine](https://github.com/Smart-Data-Engines/low-cost-and-low-latency-orderbook-dbengine).
-The first two create their own schema and read and write through it.
+The first three create a schema or index and read and write through it.
 
 Two engines is the first point at which any of this means anything. Between a row store and a column
 store lies the decision most applications get wrong once, at the start, and never revisit; with one
 adapter there was nothing to choose between.
 
-The third is a different kind of engine and it changed something about this library rather than
-adding to it. It stores L2 orderbook depth in a shape fixed in its own C++ source, so there is no
+The orderbook engine stores L2 depth in a shape fixed in its own C++ source, so there is no
 `CREATE TABLE` to send it and the relationship inverts: for PostgreSQL and ClickHouse you declare a
 model and we choose the physical schema, and here the engine has already chosen. A group either *is*
 that shape or it cannot be placed there, and `sde.ORDERBOOK_SHAPE` is the shape.
@@ -84,7 +88,7 @@ Smoothing any of those over had only bad forms. Mapping a client's field names o
 would mean guessing which declared field is the price from what it is called, and reasoning from a
 name is what this library refuses everywhere else.
 
-The pair is also what makes a claim checkable that was previously only stated. `save()` the same value
+The PostgreSQL and ClickHouse adapters share an agreement test. `save()` the same value
 through both adapters, read it back from each, and the two results have to be equal — in content *and*
 in Python type. That test found two divergences the moment it existed: a naive `datetime` landed in
 PostgreSQL as 12:00 and in ClickHouse as 10:00, and a `timestamptz` came back timezone-aware from one
@@ -122,8 +126,9 @@ artifacts under mixed traffic and checks scheduled latency, native recovery and 
 ownership for concurrent applications.
 The [Weather starter](docs/weather-starter.md) provides a local setup, restricted runtime clients in
 Python/TypeScript, measured telemetry, operator handoffs and an ownership-checked reset. It ships in the
-current releases, `smart-data-engine-sdk` 0.2.0 and `@smart-data-engines/sde` 0.2.0, and the runbook
-distinguishes this demo from production qualification.
+current releases, [`smart-data-engine-sdk` 0.3.0](https://pypi.org/project/smart-data-engine-sdk/0.3.0/)
+and [`@smart-data-engines/sde` 0.3.0](https://www.npmjs.com/package/@smart-data-engines/sde/v/0.3.0).
+Read the [upgrade guide](docs/upgrading.md) before updating from 0.2.0.
 
 
 What does not exist yet is a library in any other language than these three: `java/` and `rust/`
@@ -132,8 +137,8 @@ below has been rewritten.
 
 | Library | Tier | Status |
 |---|---|---|
-| [`python/`](python/) | 0 and 1, plus 2 for PostgreSQL, ClickHouse and the orderbook engine, plus hashing | reference implementation |
-| [`typescript/`](typescript/) | 0, 1 and 2 for PostgreSQL and ClickHouse, plus hashing | passes the same vectors, byte for byte |
+| [`python/`](python/) | 0, 1 and 2 for PostgreSQL, ClickHouse, Elasticsearch and the orderbook engine, plus hashing | reference implementation |
+| [`typescript/`](typescript/) | 0, 1 and 2 for PostgreSQL, ClickHouse, Elasticsearch and the orderbook engine, plus hashing | passes the same vectors, byte for byte |
 | [`cpp/`](cpp/) | 0, 1 and 2 for PostgreSQL, ClickHouse and the orderbook engine, plus hashing | passes every vector of its tiers; built from source with CMake |
 | `java/`, `rust/`, then C#, Go, Kotlin, PHP, Ruby | — | contributions welcome; the contract now has three implementations, which is what made it safe to invite them |
 
@@ -174,24 +179,24 @@ than a new configuration option, and it will be argued about as one.
 These libraries are Apache-2.0 and free. The **control plane** — the placement planner, the scoring
 model, the migration orchestrator — is private, and that is the part you pay for.
 
-Which means the boundary runs in both directions. Nothing from the planner is here, and **nothing that
-touches your data is anywhere else**. That second half is why this repository exists: "we never see a
-row" stops being a promise you have to accept and becomes something you can check.
+Your choice of adapter determines who processes the records. The native adapters connect to
+the database endpoints you configure. A [hosted API adapter](docs/failure-semantics.md) sends
+records to the service that handles those requests. Its gateway and authorization service
+must also be available.
 
-Three things you can verify without asking us:
+### Three things you can verify in the SDK
 
-- **We are not in your data path.** [`routing.py`](python/src/sde/routing.py) is a dictionary lookup
-  and three conditions. There is no code path that sends a query through us, so our outage cannot be
-  your outage.
+- **Routing is local.** [The router](python/src/sde/routing.py) chooses a destination from
+  your placement map. With native connections, applications can keep using that map during
+  a control plane outage.
 - **Telemetry carries no values.** An operation shape is assembled from the structure of a call, not
   from a query string, so there is nowhere for a value to come from. Compare that with the SQL route,
   where you receive a string full of literals and strip them out with a parser you hope is complete.
   The one thing it reads from your engine is its catalogue - how many bytes each group's tables
   occupy, when you call `measure_storage()` ([runtime roles](docs/runtime-roles.md)) - and a byte
   count is not a row.
-- **It works without an account.** Hand-write a placement map, point the library at it, and everything
-  runs — no key, no network, no account. An unsigned map is valid. That is a supported mode, tested as
-  the default in our own suite, and the honest answer to what happens if you stop paying us.
+- **It works without an account.** You can load a hand-written unsigned map locally.
+  Database connections still require the credentials and network access your engines expect.
 
 What is refused is a map that *claims* to be ours, by carrying a signature, when there is no key to
 check the claim against. An unverifiable claim is worse than no claim.
@@ -295,8 +300,8 @@ the Go code is not.
 
 ### What the fifth implementation found
 
-**C++**, on 6 October 2026, and this one stays: [`cpp/`](cpp/) is a supported library at Tier 0 with
-hashing, its engines next. It is a different measurement from the two above, and says so. The
+**C++** began at Tier 0 with hashing on 6 October 2026. Today [`cpp/`](cpp/) supports Tier 2
+for PostgreSQL, ClickHouse and the orderbook engine. The
 reference's source was open while it was written, because a library that must give the same answers
 and the same messages on documents the vectors never show it is a port of behaviour, not only of the
 contract.

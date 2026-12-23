@@ -12,7 +12,7 @@ const User = entity('User', {
 })
 
 const Order = entity('Order', {
-  fields: { id: T.uuid, total: T.decimal(12, 2), placedAt: T.timestamptz },
+  fields: { id: T.uuid, total: T.decimal(12, 2), created_at: T.timestamptz },
   relations: { user: ref('User') },
   residency: 'EU',
 })
@@ -21,22 +21,28 @@ const Event = entity('Event', {
   fields: { id: T.uuid, name: T.string, at: T.timestamptz },
 })
 
-const model = buildModel([User, Order, Event])
+export const model = buildModel([User, Order, Event])
 ```
+
+The value of `model.version` is `2058b939ede6b13c`, matching the Python example.
 
 `User` and `Order` are related, so they are placed together. `Event` is joined to nothing, so it is
 free to go somewhere built for it. That split is the decision most applications get wrong once, at the
 start, and never revisit.
 
-## Status: Tier 2 for PostgreSQL and ClickHouse, plus hashed identifiers
+## Supported engines and tiers
 
 | Tier | What it covers | Here? |
 |---|---|---|
 | 0 | model, canonical IR and version, groups, shapes and ids, map parsing and refusals, routing | **yes** |
 | 1 | telemetry: measurement, window aggregation, local buffering | **yes** |
-| 2 | schema creation and migration participation | **yes**, for `postgres` and `clickhouse` |
+| 2 | schema creation and migration participation | **yes**, for `postgres`, `clickhouse`, `elasticsearch` and `orderbook` |
 | 3 | framework integrations, pooling | not yet |
 | — | hashed identifiers (§2a), a mode rather than a tier | **yes** |
+
+The orderbook engine has a fixed layout. Its adapter does not generate tables.
+See the [implementation matrix](https://github.com/Smart-Data-Engines/smart-data-engine-sdk/blob/main/docs/implementations.md)
+for engine-specific capabilities.
 
 The shared vectors for Tier 1 and Tier 2 were written **before** this library claimed those tiers,
 which is what §10 of the format contract says has to happen and is worth knowing about the claim:
@@ -72,6 +78,13 @@ library may omit it. What is not optional is agreement: run two services in two 
 model, and if they derive different digests they compute different `model_version` values and each
 refuses the other's placement map. This library passes `conformance/vectors/hashing/`, which is the
 only claim worth making about it.
+
+## Where your data goes
+
+The built-in adapters connect to the configured databases. A hosted HTTPS
+adapter sends records to its API and depends on its authorization service.
+SDK telemetry describes operation shapes and counts. A hosting provider can
+measure resource use independently on its own infrastructure.
 
 ## Why the model is declared rather than inferred
 

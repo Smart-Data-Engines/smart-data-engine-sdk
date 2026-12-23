@@ -121,8 +121,8 @@ def test_a_query_of_several_statements_is_refused_before_any_of_them_runs(
     Without parameters psycopg sends a statement that way, and PostgreSQL runs every statement of
     such a string: a ``COMMIT`` among them ended the read-only transaction and what followed ran in
     a new one, read-write - the table below was emptied and dropped while ``explain`` returned an
-    ordinary plan and said writing was prevented. Found by an independent review on 20 November
-    2026 (SDE-97). One statement, by the extended protocol, is refused before anything runs.
+    ordinary plan and said writing was prevented. The extended protocol rejects a multi-statement
+    string before anything runs.
     """
     before = _rows(pg)
     assert before == 200

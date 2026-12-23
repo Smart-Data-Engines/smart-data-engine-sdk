@@ -3,10 +3,14 @@
 This library runs inside somebody else's application. Two promises follow from that, and both are
 things you can check yourself rather than take from us.
 
-**It does not call us.** Not to check a licence, not to report telemetry, not on import. There is
+**The SDK has no licence or telemetry callback.** This applies from import onward. There is
 no address in the code and no field in the placement map format where one could be written, and the
 set of modules the library imports — outside the engine adapters, which connect to *your* engines —
 is an allowlist with nothing network-capable on it.
+
+The adapter determines where operations go. A [hosted API adapter](failure-semantics.md)
+sends records to its configured service. A hosting provider can measure resource use on
+its own infrastructure even when no SDK telemetry leaves the application.
 
 **It does not talk about your account.** Running on a hand-written, unsigned map is a supported
 mode (see the no-account mode in the README), and the library emits nothing in that mode that it
