@@ -20,11 +20,13 @@ npm init -y
 npm install @smart-data-engines/sde@0.3.0 pg
 ```
 
-Or from reviewed build artifacts, which an operator supplies for a commit after the release:
+If you are testing a development build, review the [placement checks](upgrading.md) first.
+Use the wheel and tarball supplied for the same reviewed commit. Install each in a fresh
+environment to avoid reusing an earlier build with the same version.
 
 ```sh
-.venv/bin/python -m pip install './smart_data_engine_sdk-0.3.1.dev0-py3-none-any.whl[signed,postgres,clickhouse]'
-npm install ./smart-data-engines-sde-0.3.1-dev.0.tgz pg
+.venv/bin/python -m pip install './smart_data_engine_sdk-0.4.0.dev0-py3-none-any.whl[signed,postgres,clickhouse]'
+npm install ./smart-data-engines-sde-0.4.0-dev.0.tgz pg
 ```
 
 `setup`, `doctor` and `run` refuse before writing anything when a binding's driver cannot be imported,
@@ -32,8 +34,8 @@ naming what to install (`[postgres]` or `[clickhouse]` in Python, `pg` in Node).
 why the bootstrap's map does not load - for example that verifying its signature needs the `signed`
 extra - instead of reporting an incomplete operation.
 
-Several commits may share the same development version (`0.3.1.dev0` in Python and
-`0.3.1-dev.0` in TypeScript). Retain the artifacts' SHA-256 checksums and the source commit.
+Several commits may share the same development version (`0.4.0.dev0` in Python and
+`0.4.0-dev.0` in TypeScript). Retain the artifacts' SHA-256 checksums and the source commit.
 The project owner can build a wheel with `python -m build --wheel --outdir ARTIFACT_DIRECTORY python`
 and a tarball with `npm pack --pack-destination ARTIFACT_DIRECTORY` in `typescript/` after CI passes.
 

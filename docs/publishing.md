@@ -567,8 +567,10 @@ smart-data-engine-sdk==0.1.0` answers "Requirement already satisfied" and fetche
 on 27 September with a wheel of `f4d57c4` plus one comment: the comment stayed installed. The next
 release bumps from there to whatever number it takes. A release of one language moves only that
 language on: after `python-v0.1.1`, Python went to `0.1.2.dev0` and TypeScript, not released,
-stayed on `0.1.1-dev.0`. After 0.3.0 the development versions are `0.3.1.dev0` for Python
-and `0.3.1-dev.0` for TypeScript.
+stayed on `0.1.1-dev.0`. The current development versions are `0.4.0.dev0` for Python
+and `0.4.0-dev.0` for TypeScript. The new [placement checks](upgrading.md) can reject a map that
+0.3.0 accepted. This moves the development builds to the next minor line. The published packages
+remain at 0.3.0.
 
 **Which number.** In 0.x the minor is the compatibility line, because both registries' default
 ranges stop there:

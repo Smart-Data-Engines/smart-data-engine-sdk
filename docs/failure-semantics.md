@@ -16,13 +16,21 @@ cut. Two of the rows below were **defects** when this page was first written, an
 defect again in the second language for a different reason - which is the argument for a page like
 this existing at all rather than a description of one.
 
-## Three rules, and everything else follows from them
+## Which connection does the application use?
 
-1. **We are not in your data path.** The library connects to your engines directly. Our control
-   plane holds no credentials to them and the library makes no network call to us at all, so an
-   outage of ours is not an outage of yours. Measured, not asserted: an interpreter audit hook in a
-   subprocess records every connection the library attempts, and every host and port in that list
-   is one of your engines.
+With a native adapter, the application opens a connection to the database endpoint you
+configure. An existing placement map is enough to open a session while the controller is
+offline. The database, credentials and any proxy you configure still have to be available.
+
+An adapter that calls a hosted HTTPS API sends record data to that service. Its gateway,
+authorization checks and token renewal are dependencies of that connection. A test database
+API key only authorizes the API. It cannot be used as a native database login.
+
+## Three rules for the native adapters
+
+1. **Native adapters connect directly to your engines.** The control plane holds no engine
+   credentials. The connection tests exercise the SDK with real drivers and check the
+   destinations visible to the test process.
 2. **A write your engine did not accept comes back to your code as an error.** It is never retried
    into a different engine and never dropped quietly.
 3. **A retry happens only where the operation is known to be idempotent, and only against the same
@@ -41,7 +49,7 @@ this existing at all rather than a description of one.
 | A write during a migration | goes to the source, and additionally to every fan-out target the map names. The additional write is **never authoritative**: if the copy refuses it, your call still succeeds and the failure is counted | nothing | nothing you were told was written. The copy's gap is what the migration's verification exists to find, and it refuses to switch reads until the copy matches value by value | `test_dual_write.py`, and the control plane's gate |
 | The map is for a different model version | refused when the map loads, naming both versions. Never reconciled: the difference between two models cannot be guessed from either side | nothing | nothing | `errors/007` |
 | A map older than the one already applied | refused, against a watermark in **your own engine** (`sde_map_state`, append-only, the watermark is `max()`). Only signed maps are checked, so the no-account mode costs nothing here | nothing | nothing. This is what stops a stale file rerouting your writes mid-migration | `test_rollback_protection*.py` |
-| We are unreachable, or gone | nothing happens. The library never calls us; there is no heartbeat, no licence check and no phone-home | nothing | nothing | `test_no_account*.py` |
+| The controller is unavailable | A native session can use its existing map. The SDK has no heartbeat or online licence check. | nothing | nothing | `test_no_account*.py` |
 | Your subscription lapses | nothing happens. There is no expiry in the library and no date anywhere in a placement map, so your application keeps running on the last map it was given. What stops is us issuing new ones | nothing | nothing | `test_no_expiry.py` |
 | The schema does not match the map | a **missing** column is refused at `ensure_schema`, with the difference printed, and so is a column whose **type** differs from the one the map declares - both are printed. An **extra** column is logged and accepted, because you may have added it outside this library and the map says nothing about it | nothing | nothing: the refusal happens at startup rather than at the first write that needs the column. Types were not compared until 7 September 2026, and until then a column that was `text` where the map said `timestamptz` was reported as a good schema | `test_schema_statements.py`, `test_postgres_slice.py`, `test_clickhouse_slice.py` |
 | The engine has no transactions | `transaction()` refuses on ClickHouse rather than pretending. One colocation group lives in one engine precisely so that "what commits together" is answerable | nothing | nothing | `test_clickhouse_slice.py` |

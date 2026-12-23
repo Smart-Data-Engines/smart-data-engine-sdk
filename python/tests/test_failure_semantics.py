@@ -335,9 +335,9 @@ def test_the_document_states_the_measured_bounds_and_they_are_the_constants() ->
 
 def test_the_three_rules_are_on_the_page_and_each_one_holds() -> None:
     """Every claim, next to the thing that makes it true, so that lifting either fails this."""
-    assert "We are not in your data path" in _flat()
-    # The mechanism: an engine has nowhere to put an address of ours, and the library imports no
-    # network module. Both are their own tests; named here so that dropping one fails the page too.
+    assert "Native adapters connect directly to your engines" in _flat()
+    assert "a hosted HTTPS API sends record data to that service" in _flat()
+    # Routing works locally. An adapter supplied by the caller selects its own destination.
     # A sibling module, imported the way pytest makes it available: `tests/` is not a package,
     # so its directory is on sys.path and `tests.test_no_account` only resolved locally, as an
     # implicit namespace package. CI said ModuleNotFoundError.

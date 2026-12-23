@@ -174,24 +174,24 @@ than a new configuration option, and it will be argued about as one.
 These libraries are Apache-2.0 and free. The **control plane** — the placement planner, the scoring
 model, the migration orchestrator — is private, and that is the part you pay for.
 
-Which means the boundary runs in both directions. Nothing from the planner is here, and **nothing that
-touches your data is anywhere else**. That second half is why this repository exists: "we never see a
-row" stops being a promise you have to accept and becomes something you can check.
+Your choice of adapter determines who processes the records. The native adapters connect to
+the database endpoints you configure. A [hosted API adapter](docs/failure-semantics.md) sends
+records to the service that handles those requests. Its gateway and authorization service
+must also be available.
 
-Three things you can verify without asking us:
+### Three things you can verify in the SDK
 
-- **We are not in your data path.** [`routing.py`](python/src/sde/routing.py) is a dictionary lookup
-  and three conditions. There is no code path that sends a query through us, so our outage cannot be
-  your outage.
+- **Routing is local.** [The router](python/src/sde/routing.py) chooses a destination from
+  your placement map. With native connections, applications can keep using that map during
+  a control plane outage.
 - **Telemetry carries no values.** An operation shape is assembled from the structure of a call, not
   from a query string, so there is nowhere for a value to come from. Compare that with the SQL route,
   where you receive a string full of literals and strip them out with a parser you hope is complete.
   The one thing it reads from your engine is its catalogue - how many bytes each group's tables
   occupy, when you call `measure_storage()` ([runtime roles](docs/runtime-roles.md)) - and a byte
   count is not a row.
-- **It works without an account.** Hand-write a placement map, point the library at it, and everything
-  runs — no key, no network, no account. An unsigned map is valid. That is a supported mode, tested as
-  the default in our own suite, and the honest answer to what happens if you stop paying us.
+- **It works without an account.** You can load a hand-written unsigned map locally.
+  Database connections still require the credentials and network access your engines expect.
 
 What is refused is a map that *claims* to be ours, by carrying a signature, when there is no key to
 check the claim against. An unverifiable claim is worse than no claim.

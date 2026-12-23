@@ -51,22 +51,24 @@ The four exist because no amount of watching traffic reveals them:
 Anything beyond those four and the list of engines you have available would be us handing work back
 to you, which is the opposite of what this is for.
 
-## Two guarantees, and how to check them yourself
+## Where your data goes
 
-**We are not in your data path.** The library connects to your engines directly and answers every
-operation from a locally cached placement map. Our service being down does not make your application
-down. There is no configuration for this — there is no code path that routes your queries through us,
-which you can confirm by reading `routing.py`: it is a dictionary lookup and three conditions.
+**Native connections.** The library looks up the destination locally in `routing.py`.
+With a valid placement map, the native adapters can read and write through your database
+connections while the controller is offline.
 
-**We never see a row.** Telemetry carries operation *shapes* and counts, never values, and a shape is
-assembled from the structure of the call rather than from a query string — so there is nowhere for a
-value to come from. This is the reason the library is open source: the guarantee is checkable instead
-of promised.
+**Hosted API connections.** An adapter that sends records to an HTTPS service depends
+on that service and its authorization checks. An API key grants access to the API.
+Keep it in the application backend.
+
+**SDK telemetry.** The library aggregates operation shapes and counts locally. It leaves
+row values out of the telemetry window. Hosting providers can separately measure resource
+use on their own servers.
 
 ## It works without an account
 
-Write a placement map by hand, point the library at it, and everything runs: no key, no network, no
-account.
+You can load a hand-written placement map locally. Your database still controls access
+to its records.
 
 ```python
 placement = sde.load_map(json.load(open("placement.json")), model=model)
