@@ -1,6 +1,8 @@
 # Preparing to upgrade a 0.2.0 installation
 
-This branch is a maintenance candidate. Use [the published 0.3.0 upgrade
+The [review builds](publishing.md#021-release-candidate-rehearsal) are
+`smart-data-engine-sdk` 0.2.1rc1 and `@smart-data-engines/sde` 0.2.1-rc.1.
+They are for explicit testing with synthetic data. Use [the published 0.3.0 upgrade
 guide](https://github.com/Smart-Data-Engines/smart-data-engine-sdk/blob/5995201ab4ef1c7f31e3155f900c6f517fb8aefa/docs/upgrading.md)
 if you are moving directly to 0.3.0. See the [security notices](https://github.com/Smart-Data-Engines/smart-data-engine-sdk/security/advisories)
 for the versions available from the registries.

@@ -622,6 +622,38 @@ that the registry shows the version under it.
 reported absent. A checker stuck on "present" would find every required file and report a flawless
 package, which is the shape of good news worth distrusting.
 
+### 0.2.1 release candidate rehearsal
+
+The 0.2 maintenance branch prepares `0.2.1rc1` for Python and `0.2.1-rc.1`
+for npm. This is a review build. Use a disposable environment for the
+[upgrade rehearsal](upgrading.md) and select the candidate explicitly.
+
+Use fresh package metadata from the
+[PyPI project](https://pypi.org/pypi/smart-data-engine-sdk/json) and
+[npm package](https://registry.npmjs.org/@smart-data-engines%2fsde).
+Save the full documents separately. In the development environment run
+
+```sh
+python tools/maintenance_preview.py pypi.json npm.json
+```
+
+The offline tool checks the two manifests, the npm lock and the registry
+snapshots for the first candidate from 0.2.0 with 0.3.0 as the current
+default. It reports a proposed `maintenance-0-2-rc` dist-tag and the current
+`latest` and `next` values where present. It refuses incompatible inputs,
+a later maintenance version, an occupied candidate channel or a changed
+default. A result describes only the supplied snapshots and does not
+reserve a version. Review this candidate-specific check before any later
+version bump.
+
+Do not create a Git release tag from this branch. The tag workflow requires
+a commit reachable from protected `main`. Its npm selector also refuses
+versions below an existing release. The rehearsal grants no publication
+permissions and makes no registry calls. A release needs separate review of
+the source, compatible upgrade path, distribution policy, provenance and
+owner approval. A stable 0.2.1 could be selected by an existing 0.2 range
+even under a separate dist-tag.
+
 ### 5.3 Three things that needed the owner ✅ (27 September 2026)
 
 1. **PyPI: add the trusted publisher** ✅ — <https://pypi.org/manage/project/smart-data-engine-sdk/settings/publishing/>.

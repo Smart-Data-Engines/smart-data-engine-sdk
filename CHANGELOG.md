@@ -8,6 +8,11 @@ agree. What does is the conformance suite and
 
 ## Unreleased
 
+**0.2 maintenance preview.** The Python 0.2.1rc1 and TypeScript 0.2.1-rc.1
+builds are intended for local upgrade rehearsals. The [offline check](docs/publishing.md#021-release-candidate-rehearsal)
+compares the manifests and saved registry metadata. The publication workflow
+and existing Git tags are unchanged.
+
 **Security maintenance for the 0.2 line.** Python plans one PostgreSQL
 statement per request. The libraries validate physical names, both SQL
 renderers restrict column type spellings, and project-bound sessions require

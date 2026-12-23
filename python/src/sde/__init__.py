@@ -166,7 +166,7 @@ from .watermark import (
 from .write_fence import EPOCH_COLUMN as WRITE_EPOCH_COLUMN
 from .write_fence import FenceState, WriteFence
 
-__version__ = "0.2.0"
+__version__ = "0.2.1rc1"
 
 __all__ = [
     "ALSO_WRITE_SINCE",
