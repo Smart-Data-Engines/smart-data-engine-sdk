@@ -80,7 +80,7 @@ postgres = ["psycopg[binary]>=3.1"]
 # what a client is most likely to already have open through a proxy or a load balancer, and because
 # the second engine should not also introduce a second network story.
 clickhouse = ["clickhouse-connect>=1.7.2"]
-dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6"]
+dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6", "packaging>=24"]
 
 [tool.hatch.version]
 path = "src/sde/__init__.py"
